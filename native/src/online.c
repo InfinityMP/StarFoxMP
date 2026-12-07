@@ -475,6 +475,111 @@ static void ov_net_clock_now(SarCpu *c) {
     if (g_cfg.verbose && atomic_fetch_add(&shown, 1) < 6) sfmp_log("online: StandardNetworkSystemClock::now -> %lld", (long long)(int64_t)r);
     ret_x(c, r);
 }
+// The game's own logger (game 2.0.0: 0x710f7bf280; x0 level, x1 channel, x2 file, x3 line, the format at [sp+0x10]):
+// its level-2 lines never reach the runtime's lm log. In debug mode the mod writes the online ones to its log
+// (the format as written: the arguments are not expanded).
+#define GAME_LOG_ADDR 0x710f7bf280ull
+static int printable_str(const char *s, size_t max) {
+    if (!s) return 0;
+    for (size_t i = 0; i < max && s[i]; i++)
+        if ((unsigned char)s[i] < 0x20 && s[i] != '\n' && s[i] != '\t') return 0;
+    return 1;
+}
+static void ov_game_log(SarCpu *c) {
+    uint64_t level = arg_x(c, 0);
+    const char *chan = arg_p(c, 1), *file = arg_p(c, 2), *line = arg_p(c, 3);
+    uint64_t fmt_p = 0;
+    if (c->sp) memcpy(&fmt_p, (const void *)(uintptr_t)(c->sp + 0x10), 8);
+    const char *fmt = fmt_p ? (const char *)(uintptr_t)fmt_p : NULL;
+    static atomic_int raw;
+    if (atomic_fetch_add(&raw, 1) < 40)
+        sfmp_log("game log raw: x0=%#llx x1=\"%.40s\" x2=\"%.60s\" x3=\"%.12s\" x4=%#llx x5=%#llx [sp+10]=\"%.120s\"",
+                 (unsigned long long)level, printable_str(chan, 40) ? chan : "?", printable_str(file, 60) ? file : "?",
+                 printable_str(line, 12) ? line : "?", (unsigned long long)c->x[4], (unsigned long long)c->x[5],
+                 printable_str(fmt, 120) ? fmt : "?");
+    if (printable_str(chan, 64)) {
+        static const char *const kChans[] = {"online", "vonline", "netgameflow", "taskqueue", "npln", "lobby", "net"};
+        for (size_t i = 0; i < sizeof kChans / sizeof kChans[0]; i++)
+            if (strstr(chan, kChans[i])) {
+                sfmp_log("game[%llu] %.40s %.80s(%.12s): %.300s", (unsigned long long)level, chan,
+                         printable_str(file, 200) ? file : "?", printable_str(line, 12) ? line : "?",
+                         printable_str(fmt, 400) ? fmt : "?");
+                break;
+            }
+    }
+    ret_x(c, g_api->call_original(c));
+}
+// ---- debug: the game's online state, logged when it changes (game 2.0.0 offsets, from the RE notes)
+// The platform object comes from NotificationQueue::Initialize (its uid argument is platform + 0x18350).
+static atomic_ullong g_platform;
+static void ov_friends_queue_init(SarCpu *c) {
+    uint64_t uid = arg_x(c, 1);
+    if (uid) atomic_store(&g_platform, uid - 0x18350);
+    ret_x(c, 0);
+}
+static int guest_ok(uint64_t p) { return p >= 0x7000000000ull && p < 0x8000000000ull && !(p & 3); }
+static uint64_t rd64(uint64_t a) { uint64_t v = 0; if (guest_ok(a)) memcpy(&v, (const void *)(uintptr_t)a, 8); return v; }
+static uint32_t rd32(uint64_t a) { uint32_t v = 0; if (guest_ok(a)) memcpy(&v, (const void *)(uintptr_t)a, 4); return v; }
+static uint8_t rd8(uint64_t a) { return guest_ok(a & ~3ull) ? *(const uint8_t *)(uintptr_t)a : 0; }
+static uint64_t find_flow(void) {   // mask 0x7113077640, games at 0x7113077648 + i*8, sim = game+0x1af0, flow = sim+0x1606f0
+    uint64_t mask = rd64(0x7113077640ull);
+    for (int i = 0; i < 64; i++) {
+        if (!(mask >> i & 1)) continue;
+        uint64_t sim = rd64(rd64(0x7113077648ull + 8ull * i) + 0x1af0);
+        for (int up = 0; up < 2 && sim; up++) {
+            if (rd64(sim + 0x1604b0)) return rd64(sim + 0x1606f0);
+            sim = rd64(sim + 0xa1d058);
+        }
+    }
+    return 0;
+}
+static void state_frame(SarCpu *c, uint64_t frame, void *user) {
+    (void)c; (void)user;
+    if (frame % 60) return;
+    uint64_t p = atomic_load(&g_platform);
+    if (!p) return;
+    char line[700];
+    int o = snprintf(line, sizeof line,
+                     "state: platform signed_in %u signing_out %u price %u shop %u ab12c %u tasks %d lobby0 %#llx",
+                     rd32(p + 0x28), rd32(p + 0x2c), rd32(p + 0x30), rd8(p + 0xab488), rd8(p + 0xab12c),
+                     (int)rd32(p + 0x181c8), (unsigned long long)rd64(p + 0x19628));
+    uint64_t on = rd64(p + 0x10);
+    if (guest_ok(on)) {
+        o += snprintf(line + o, sizeof line - o, "; online pending %u primary %u", rd8(on + 0x60), rd32(on + 0x154));
+        for (int i = 0; i < 6 && o < (int)sizeof line - 60; i++) {
+            uint64_t pl = rd64(on + 0xa0 + 8ull * i);
+            if (!pl) continue;
+            uint32_t type = rd32(pl);
+            uint64_t table = rd64(0x71130d30e0ull + 8ull * type);
+            o += snprintf(line + o, sizeof line - o, " p%d=%s type %u ready-fn %#llx", i, pl == p ? "self" : "other",
+                          type, (unsigned long long)rd64(table + 0x40));
+        }
+    }
+    uint64_t flow = find_flow();
+    if (guest_ok(flow))
+        o += snprintf(line + o, sizeof line - o, "; flow %u %u retry %llu online-ok %d", rd8(flow + 0x70), rd8(flow + 0x71),
+                      (unsigned long long)rd64(flow + 0x38), rd64(flow + 0x10) == on);
+    else {
+        uint64_t mask = rd64(0x7113077640ull);
+        o += snprintf(line + o, sizeof line - o, "; flow none (mask %#llx", (unsigned long long)mask);
+        for (int i = 0; i < 64 && o < (int)sizeof line - 120; i++) {
+            if (!(mask >> i & 1)) continue;
+            uint64_t game = rd64(0x7113077648ull + 8ull * i), sim = rd64(game + 0x1af0);
+            o += snprintf(line + o, sizeof line - o, " g%d %#llx sim %#llx online %#llx flow %#llx parent %#llx", i,
+                          (unsigned long long)game, (unsigned long long)sim, (unsigned long long)rd64(sim + 0x1604b0),
+                          (unsigned long long)rd64(sim + 0x1606f0), (unsigned long long)rd64(sim + 0xa1d058));
+        }
+        o += snprintf(line + o, sizeof line - o, ")");
+    }
+    static char last[700];
+    if (strcmp(line, last)) { snprintf(last, sizeof last, "%s", line); sfmp_log("%s", line); }
+}
+
+void online_hook_game_log(void) {
+    if (!g_api->override_address) return;
+    int ok = g_api->override_address(GAME_LOG_ADDR, ov_game_log);
+    sfmp_log("online: the game's log %s (debug mode)", ok ? "hooked" : "not hooked");
+}
 static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
 static void ov_getaddrinfo_cpp(SarCpu *c) { getaddrinfo_common(c, "nn::socket::GetAddrInfo"); }
 
@@ -512,7 +617,7 @@ static const Reg kRegs[] = {
     {"_ZN2nn3ssl8FinalizeEv", ov_ssl_init},
     {"_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj", ov_ssl_cert_bufsize},
     {"_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj", ov_ssl_certificates},
-    {"_ZN2nn7friends17NotificationQueue10InitializeERKNS_7account3UidE", ov_ok},
+    {"_ZN2nn7friends17NotificationQueue10InitializeERKNS_7account3UidE", ov_friends_queue_init},
     {"_ZN2nn7friends17NotificationQueue14GetSystemEventEv", ov_friends_queue_event},
     {"_ZN2nn7friends17NotificationQueue3PopEPNS0_16NotificationInfoE", ov_friends_queue_pop},
     {"_ZN2nn7friends17NotificationQueue8FinalizeEv", ov_void},
@@ -607,6 +712,10 @@ int online_install(void) {
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
     g_api->on_game_loaded(resolve_events, NULL);
+    if (g_cfg.verbose) {
+        online_hook_game_log();
+        if (g_api->on_guest_frame) g_api->on_guest_frame(state_frame, NULL);
+    }
     sfmp_log("online: %d of %d overrides, lobby %s:%u, CA %u bytes, account %#llx", n, N_REGS, g_cfg.server,
              (unsigned)g_cfg.port, (unsigned)g_ca_len, (unsigned long long)account_id());
     return n;
