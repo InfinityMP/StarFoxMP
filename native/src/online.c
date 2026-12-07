@@ -236,6 +236,23 @@ static const Reg kRegs[] = {
 };
 enum { N_REGS = sizeof kRegs / sizeof kRegs[0] };
 
+// Every override above passes through one of these, so the log shows which the game reached and when (the first
+// 8 calls of each, then every 256th; all of them with verbose): online mode answers these itself, so nettrace cannot.
+static atomic_uint g_calls[N_REGS];
+static void seen(int i, SarCpu *c) {
+    unsigned n = atomic_fetch_add(&g_calls[i], 1) + 1;
+    if (g_cfg.verbose || n <= 8 || !(n & 255))
+        sfmp_trace("online: %s (x0=%#llx x1=%#llx) [caller %#llx, #%u]", kRegs[i].name, (unsigned long long)c->x[0],
+                   (unsigned long long)c->x[1], (unsigned long long)c->x[30], n);
+}
+#define W(i) static void w##i(SarCpu *c) { seen(i, c); kRegs[i].fn(c); }
+W(0) W(1) W(2) W(3) W(4) W(5) W(6) W(7) W(8) W(9) W(10) W(11) W(12) W(13) W(14) W(15) W(16) W(17) W(18) W(19)
+W(20) W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31)
+#undef W
+static const SarGuestFn kWrapped[32] = {w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16,
+                                        w17, w18, w19, w20, w21, w22, w23, w24, w25, w26, w27, w28, w29, w30, w31};
+_Static_assert(N_REGS <= 32, "more overrides than wrappers");
+
 int online_claims(const char *name) {
     for (int i = 0; i < N_REGS; i++)
         if (!strcmp(kRegs[i].name, name)) return 1;
@@ -266,7 +283,7 @@ int online_install(void) {
     }
     int n = 0;
     for (int i = 0; i < N_REGS; i++) {
-        if (g_api->override_symbol(kRegs[i].name, kRegs[i].fn)) n++;
+        if (g_api->override_symbol(kRegs[i].name, kWrapped[i])) n++;
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
     g_api->on_game_loaded(resolve_events, NULL);
