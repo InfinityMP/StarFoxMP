@@ -10,7 +10,8 @@
 # Logs: scratch/dev-server/server.log, <Sar>/mods/starfoxmp/starfoxmp.log, recomp_run.log of each instance.
 param(
     [string]$Sar = "$HOME/Downloads/GAMES/StarFox/SpaceAnimalsRecomp-1.2.0",
-    [string]$Server = "$HOME/Projects/mkwmp/rust/target/release/server.exe",
+    # the lobby with what Star Fox adds (MKWMP branch starfox-npln, worktree ../MKWMP-starfox), else MKWMP's own
+    [string]$Server = $(if (Test-Path "$HOME/Projects/MKWMP-starfox/rust/target/release/server.exe") { "$HOME/Projects/MKWMP-starfox/rust/target/release/server.exe" } else { "$HOME/Projects/mkwmp/rust/target/release/server.exe" }),
     [string]$Exe,
     [switch]$NoServer,
     [switch]$ServerOnly,
