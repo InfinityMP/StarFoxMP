@@ -1,0 +1,31 @@
+# Walk instances started by loopback.ps1 from the title screen to Battle Mode > ONLINE BATTLE, then show what the
+# mod logged for each. Assumes saves past the first-run intro (instance 2: a copy of instance 1's save).
+#
+#   tools/dev/to_online.ps1 [-Instances 1,2] [-TimeoutSec 240]
+param([int[]]$Instances = @(1, 2), [int]$TimeoutSec = 240,
+      [string]$Sar = "$HOME/Downloads/GAMES/StarFox/SpaceAnimalsRecomp-1.2.0")
+$ErrorActionPreference = 'Stop'
+$pilot = "$PSScriptRoot/pilot.ps1"
+$mods = "$Sar/mods/starfoxmp"
+function Get-ModLog([int]$i) { if ($i -gt 1) { "$mods/starfoxmp-$i.log" } else { "$mods/starfoxmp.log" } }
+
+# the title screen is up once the game initialised chat (the first nn::chat::Initialize, logged by the trace)
+$deadline = (Get-Date).AddSeconds($TimeoutSec)
+foreach ($i in $Instances) {
+    while (-not (Select-String (Get-ModLog $i) -Pattern 'nn4chat10Initialize' -Quiet -ErrorAction SilentlyContinue)) {
+        if ((Get-Date) -gt $deadline) { throw "instance $i did not reach the title screen" }
+        Start-Sleep 3
+    }
+}
+Start-Sleep 5
+foreach ($i in $Instances) { & $pilot -Instance $i A }               # title -> main menu
+Start-Sleep 10
+foreach ($i in $Instances) { & $pilot -Instance $i DOWN DOWN A }     # Battle Mode
+Start-Sleep 8
+foreach ($i in $Instances) { & $pilot -Instance $i DOWN A }          # ONLINE BATTLE
+Start-Sleep 15
+foreach ($i in $Instances) {
+    & $pilot -Instance $i -Shot -After 0
+    Write-Host "== instance $i"
+    Get-Content (Get-ModLog $i) | Where-Object { $_ -match 'online:|autopilot|error' } | Select-Object -Last 12
+}
