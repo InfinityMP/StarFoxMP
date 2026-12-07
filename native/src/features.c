@@ -1,0 +1,142 @@
+// MKWMP's player-facing features, wired without pages: until SpaceAnimalsRecomp offers extension("ui", 1), each is
+// driven by a setting in mod-settings/starfoxmp.ini and answers with a notice and a line in starfoxmp.log.
+//
+//   debug = 1          debug mode: every traced call in the log (verbose), online or not
+//   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
+//   beholder = URL     the directory the browser reads (MKWMP's servers.c default otherwise)
+//   update = check     (default) look for a newer release at start and say so; install: install it when the game
+//                      closes; off: never look
+//   update_channel = alpha   release candidates too
+//   bug_report = 1     at the next close, save the bug report zip (logs, settings, no secrets) and log the issue link;
+//                      the setting is cleared once done
+//   Discord: the invitation is shown once, at the first start (setting discord_shown).
+#include "sfmp.h"
+
+#include "common/online/bugreport.h"
+#include "common/online/core.h"
+#include "common/online/servers.h"
+#include "common/online/update.h"
+
+#include <stdio.h>
+#include <string.h>
+
+// InfinityMP's community server, the one MKWMP invites to (mkwmp native/probe/src/ui/page_community.h)
+#define DISCORD_INVITE "https://discord.gg/8G8DEZ9Ukr"
+#define ISSUE_HINT "https://github.com/InfinityMP/starfoxmp/issues/new"
+
+static int g_core;
+
+static int set_get(const char *key, char *out, size_t cap) {
+    return g_api->setting_get && g_api->setting_get(key, out, cap);
+}
+static int is(const char *key, const char *value) {
+    char v[64];
+    return set_get(key, v, sizeof v) && !strcmp(v, value);
+}
+
+// ---- the online core's host: the runtime's settings and the mod's log
+static void host_log(void *ctx, const char *line) { (void)ctx; sfmp_trace("%s", line); }
+static int host_get(void *ctx, const char *key, char *out, size_t cap) { (void)ctx; return set_get(key, out, cap); }
+static int host_set(void *ctx, const char *key, const char *value) {
+    (void)ctx;
+    return g_api->setting_set && g_api->setting_set(key, value);
+}
+
+// ---- server browser
+static void servers_changed(void) {
+    ServersView v;
+    servers_view(&v, 1);
+    if (v.state != SERVERS_READY && v.state != SERVERS_CACHED) {
+        if (v.state == SERVERS_FAILED) sfmp_log("servers: the directory could not be read; the lobby stays %s", g_cfg.server);
+        return;
+    }
+    if (!v.total || !v.rows[0].host[0]) {
+        sfmp_log("servers: no StarFoxMP server is listed; the lobby stays %s", g_cfg.server);
+        return;
+    }
+    const ServerRow *r = &v.rows[0];
+    if (online_set_lobby(r->host, 0))
+        sfmp_log("servers: nearest is \"%s\" (%s, %d ms): lobby %s", r->name, r->region[0] ? r->region : "?",
+                 r->latency_ms, r->host);
+}
+
+// ---- updates
+static void update_found(const char *latest) {
+    char text[160];
+    if (is("update", "install"))
+        snprintf(text, sizeof text, "StarFoxMP %s is available: it installs when the game closes.", latest);
+    else
+        snprintf(text, sizeof text, "StarFoxMP %s is available (set update = install in mod-settings/starfoxmp.ini).", latest);
+    sfmp_log("update: %s", text);
+    if (g_api->notice) g_api->notice(text, 8);
+}
+
+int features_debug_mode(void) { return is("debug", "1"); }
+
+void features_start(void) {
+    OnlineHost host = {0};
+    host.where = ONLINE_HOST_GAME;
+    host.log = host_log;
+    host.setting_get = host_get;
+    host.setting_set = host_set;
+    g_core = online_core_start(&host);
+    sfmp_log("features: online core %s", g_core ? "started" : "not started");
+
+    servers_set_dir(g_api->mod_dir);
+    if (g_cfg.mode == SFMP_ONLINE && g_cfg.server_auto && g_core) {
+        online_core_on_change(servers_changed);
+        servers_refresh();
+    }
+
+    if (!is("update", "off")) {
+        update_set_alpha(is("update_channel", "alpha"));
+        update_set_quit(g_api->quit);
+        update_on_found(update_found);
+        update_start(SFMP_VERSION, g_api->mod_dir, ONLINE_HOST_GAME);
+        update_check_once();
+    }
+
+    if (!is("discord_shown", "1")) {
+        sfmp_log("community: join StarFoxMP's Discord at %s", DISCORD_INVITE);
+        if (g_api->notice) g_api->notice("StarFoxMP: join the community on Discord, " DISCORD_INVITE, 10);
+        host_set(NULL, "discord_shown", "1");
+    }
+}
+
+static void bug_report(void) {
+    const char *game = g_api->cfg_get ? g_api->cfg_get("RECOMP_GAME_DIR") : NULL;
+    char gamedir[512];
+    snprintf(gamedir, sizeof gamedir, "%s", game && *game ? game : g_api->mod_dir);
+    if (!(game && *game)) {   // mods/<mod> is two levels under the game folder
+        for (int i = 0; i < 2; i++) {
+            char *s = strrchr(gamedir, '/'), *b = strrchr(gamedir, '\\');
+            char *cut = s > b ? s : b;
+            if (cut) *cut = 0;
+        }
+    }
+    char network[300] = "";
+    if (g_cfg.mode == SFMP_ONLINE) snprintf(network, sizeof network, "StarFoxMP server %s", g_cfg.server);
+    BugReportIn in = {0};
+    in.mod_dir = g_api->mod_dir;
+    in.mod_version = SFMP_VERSION;
+    in.recomp_version = g_api->port_version;
+    in.network = network;
+    in.secrets[0] = g_cfg.ticket[0] ? g_cfg.ticket : NULL;
+    in.debug_mode = features_debug_mode();
+    static BugReportOut out;
+    bugreport_make(&in, gamedir, &out);
+    if (out.ok) sfmp_log("bug report: saved %s (%d files); open %s and attach it", out.zip, out.files, out.url);
+    else sfmp_log("bug report: not saved (%s); open %s", out.why, out.url[0] ? out.url : ISSUE_HINT);
+    host_set(NULL, "bug_report", "0");
+}
+
+void features_exit(void) {
+    if (is("bug_report", "1")) bug_report();
+    if (!is("update", "off") && is("update", "install")) {
+        UpdateView v;
+        update_view(&v);
+        if (v.state == UPDATE_AVAILABLE && v.can_install) sfmp_log("update: installing %s: %s", v.latest,
+                                                                     update_install() ? "the updater runs" : "failed");
+    }
+    if (g_core) online_core_stop();
+}

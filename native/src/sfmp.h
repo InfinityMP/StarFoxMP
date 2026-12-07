@@ -30,6 +30,7 @@ typedef struct SfmpConfig {
     int net;                // trace: turn the runtime's network on (online always does)
     int verbose;            // log every traced call (else the first few of each name, then every 256th)
     char server[256];       // the lobby: host or IP the game's NPLN names are sent to
+    int server_auto;        // server = auto: the server browser picks the nearest listed server (features.c)
     uint16_t port;          // its NPLN TLS port (MKWMP's lobby: 8905)
     char name[33];          // the player's name, nn::account::Nickname (char[33])
     int slot;               // 1 or 2: which local test player this instance is (setting "slot", SFMP_PLAYER, else the
@@ -63,6 +64,12 @@ uint64_t sfmp_sym(const char *name);
 int nettrace_install(void);
 // online.c: the redirection to a lobby (online mode). Returns how many overrides, -1 when it cannot go online.
 int online_install(void);
+// Point the NPLN names at another lobby (port 0: keep it). 1 done; 0 once the game has looked a name up (too late).
+int online_set_lobby(const char *host, uint16_t port);
+// features.c: debug mode, server browser, updates, bug report, Discord (settings-driven until the ui extension)
+int features_debug_mode(void);
+void features_start(void);
+void features_exit(void);
 // hostmap.c
 typedef enum {
     HOST_LITERAL,     // an IPv4 literal: used as it is

@@ -13,6 +13,7 @@
 //   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
 #include "sfmp.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -160,6 +161,18 @@ static void ov_ssl_certificates(SarCpu *c) {
 // names, the rest as asked. The SDK then resolves and connects through the runtime's real sockets. The port is the
 // game's own (443) for NPLN: the lobby listens on g_cfg.port, so the service is rewritten too.
 static char g_port_str[8];
+static atomic_int g_lobby_fixed;   // the game looked an NPLN name up: the lobby stays what it got
+
+int online_set_lobby(const char *host, uint16_t port) {
+    if (!host || !*host || strlen(host) >= sizeof g_cfg.server || atomic_load(&g_lobby_fixed)) return 0;
+    snprintf(g_cfg.server, sizeof g_cfg.server, "%s", host);
+    if (port) {
+        g_cfg.port = port;
+        snprintf(g_port_str, sizeof g_port_str, "%u", (unsigned)port);
+    }
+    return 1;
+}
+
 static void getaddrinfo_common(SarCpu *c, const char *label) {
     const char *node = arg_p(c, 0);
     HostKind kind = hostmap_classify(node);
@@ -171,6 +184,7 @@ static void getaddrinfo_common(SarCpu *c, const char *label) {
         return;
     }
     if (kind == HOST_NPLN) {
+        atomic_store(&g_lobby_fixed, 1);
         c->x[0] = (uint64_t)(uintptr_t)g_cfg.server;   // guest addresses are host addresses
         c->x[1] = (uint64_t)(uintptr_t)g_port_str;
         sfmp_trace("online: %s \"%s\" -> %s:%s", label, shown, g_cfg.server, g_port_str);
@@ -243,6 +257,7 @@ int online_install(void) {
         return -1;
     }
     snprintf(g_port_str, sizeof g_port_str, "%u", (unsigned)g_cfg.port);
+    atomic_store(&g_lobby_fixed, 0);
     uint32_t want = SAR_NET_OUTBOUND | SAR_NET_NIFM_UP;
     uint32_t on = g_api->net_enable(want, 1);
     if ((on & want) != want) {

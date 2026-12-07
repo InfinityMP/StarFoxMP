@@ -20,6 +20,7 @@ static void on_loaded(void *user) {
 static void on_exit_cb(void *user) {
     (void)user;
     sfmp_log("game exiting");
+    if (g_cfg.mode != SFMP_OFF) features_exit();
     sfmp_log_close();
 }
 
@@ -54,5 +55,6 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     nettrace_install();
     api->on_game_loaded(on_loaded, NULL);
     if (HAS(on_exit)) api->on_exit(on_exit_cb, NULL);
+    features_start();
     return 0;
 }

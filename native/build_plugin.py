@@ -24,7 +24,7 @@ ROOT = HERE.parent
 SRC = HERE / "src"
 BUILD = HERE / "build"
 MOD_ID = "starfoxmp"
-SOURCES = ["plugin.c", "config.c", "log.c", "hostmap.c", "nettrace.c", "online.c"]
+SOURCES = ["plugin.c", "config.c", "log.c", "hostmap.c", "nettrace.c", "online.c", "features.c"]
 DEFAULT_ZIG = pathlib.Path.home() / "tools" / "zig-x86_64-windows-0.15.2" / "zig.exe"
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
@@ -116,7 +116,10 @@ def test(zig):
     BUILD.mkdir(exist_ok=True)
     exe = BUILD / ("test_plugin.exe" if sys.platform == "win32" else "test_plugin")
     cmd = [zig, "cc", "-O1", "-g", *WARN, "-DSFMP_TESTING", "-o", str(exe), str(HERE / "tests" / "test_plugin.c"),
-           *[str(SRC / s) for s in SOURCES]]
+           *[str(SRC / s) for s in SOURCES + COMMON + COMMON_PLAT["windows" if sys.platform == "win32" else "linux"][0]],
+           *COMMON_PLAT["windows" if sys.platform == "win32" else "linux"][1]]
+    if sys.platform != "win32":
+        cmd += ["-D_GNU_SOURCE="]
     print("+", " ".join(cmd))
     subprocess.run(cmd, check=True)
     with tempfile.TemporaryDirectory() as tmp:

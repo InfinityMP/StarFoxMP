@@ -32,9 +32,13 @@ void sfmp_config_load(void) {
     }
     if (get("net", "SFMP_NET", v, sizeof v)) g_cfg.net = atoi(v) != 0;
     if (get("verbose", "SFMP_VERBOSE", v, sizeof v)) g_cfg.verbose = atoi(v) != 0;
+    if (get("debug", "SFMP_DEBUG", v, sizeof v) && atoi(v)) g_cfg.verbose = 1;   // debug mode: the whole trace
     snprintf(g_cfg.server, sizeof g_cfg.server, "127.0.0.1");
     g_cfg.port = 8905;
-    if (get("server", "SFMP_SERVER", v, sizeof v) && v[0]) {
+    g_cfg.server_auto = 0;
+    int have_server = get("server", "SFMP_SERVER", v, sizeof v) && v[0];
+    if (have_server && !strcmp(v, "auto")) g_cfg.server_auto = 1;   // the browser picks; 127.0.0.1 until it does
+    else if (have_server) {
         // host or host:port
         char *colon = strrchr(v, ':');
         if (colon && strchr(v, ':') == colon) {

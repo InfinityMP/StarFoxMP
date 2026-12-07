@@ -70,12 +70,21 @@ static int fk_setting_get(const char *key, char *out, size_t cap) {
         if (!strcmp(g_settings[i][0], key)) { snprintf(out, cap, "%s", g_settings[i][1]); return 1; }
     return 0;
 }
+static void set(const char *k, const char *v);
 static void set(const char *k, const char *v) {
     snprintf(g_settings[g_nsettings][0], 512, "%s", k);
     snprintf(g_settings[g_nsettings++][1], 512, "%s", v);
 }
 static void fk_notice(const char *s, int secs) { (void)secs; snprintf(g_notice, sizeof g_notice, "%s", s); }
-static int fk_on_exit(void (*cb)(void *), void *user) { (void)cb; (void)user; return 1; }
+static void (*g_exit_cb)(void *);
+static void *g_exit_user;
+static int fk_on_exit(void (*cb)(void *), void *user) { g_exit_cb = cb; g_exit_user = user; return 1; }
+static int fk_setting_set(const char *key, const char *value) {
+    for (int i = 0; i < g_nsettings; i++)
+        if (!strcmp(g_settings[i][0], key)) { snprintf(g_settings[i][1], 512, "%s", value); return 1; }
+    set(key, value);
+    return 1;
+}
 static uint64_t fk_module_base(const char *m) { return !strcmp(m, "main") ? 0x7104000000ull : 0x7140000000ull; }
 
 // guest nn::os events, as host functions the plugin reaches through call()
@@ -112,8 +121,12 @@ static void reset(void) {
     g_api_fake.setting_get = fk_setting_get;
     g_api_fake.notice = fk_notice;
     g_api_fake.on_exit = fk_on_exit;
+    g_api_fake.setting_set = fk_setting_set;
+    g_exit_cb = NULL;
     g_api_fake.module_base = fk_module_base;
     g_api_fake.guest_symbol = fk_guest_symbol;
+    set("update", "off");          // no release check against GitHub from the tests
+    set("discord_shown", "1");     // the one-time invitation stays out of the notice checks
 }
 
 // ---- "the SDK's" getaddrinfo: records what it was asked --------------------------------------------------------------
@@ -362,6 +375,67 @@ static void test_other_game_version(void) {
     g_game_version = "2.0.0";
 }
 
+// features.c: the one-time Discord invitation, server = auto and the lobby switch, the bug report at exit
+static const char *fk_cfg_get_gamedir(const char *name) { return !strcmp(name, "RECOMP_GAME_DIR") ? g_mod_dir : NULL; }
+static int setting_is(const char *k, const char *v) {
+    char out[512];
+    return fk_setting_get(k, out, sizeof out) && !strcmp(out, v);
+}
+static void test_features(void) {
+    reset();
+    g_nsettings = 0;   // a first start: no discord_shown
+    set("update", "off");
+    set("mode", "trace");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(strstr(g_notice, "Discord") != NULL);
+    CHECK(setting_is("discord_shown", "1"));
+    g_notice[0] = 0;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(strstr(g_notice, "Discord") == NULL);          // once only
+
+    reset();
+    char ca[600];
+    snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
+    write_pem(ca);
+    set("mode", "online");
+    set("server", "auto");
+    set("beholder", "http://127.0.0.1:9/");                // nothing listens: the list fails, the lobby stays
+    set("debug", "1");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(g_cfg.server_auto == 1 && g_cfg.verbose == 1);
+    CHECK(features_debug_mode() == 1);
+    CHECK(!strcmp(g_cfg.server, "127.0.0.1"));
+    CHECK(online_set_lobby("192.0.2.7", 0) == 1);          // the browser may move it before the first lookup
+    SarGuestFn gai = find("nnsocketGetAddrInfo");
+    g_original = sdk_getaddrinfo;
+    SarCpu c = {0};
+    c.x[0] = (uint64_t)(uintptr_t)"gamesync.npln.nintendo.net";
+    c.x[1] = (uint64_t)(uintptr_t)"443";
+    gai(&c);
+    CHECK(!strcmp(g_seen_node, "192.0.2.7") && !strcmp(g_seen_service, "8905"));
+    CHECK(online_set_lobby("198.51.100.1", 0) == 0);       // and never after
+    CHECK(!strcmp(g_cfg.server, "192.0.2.7"));
+    CHECK(online_set_lobby("", 0) == 0);
+
+    // bug_report = 1: the zip is saved at the close, and the setting cleared
+    reset();
+    set("mode", "trace");
+    set("bug_report", "1");
+    g_api_fake.cfg_get = fk_cfg_get_gamedir;
+    char dir[600];
+    snprintf(dir, sizeof dir, "SFMP_REPORT_DIR=%s", g_mod_dir);
+#ifdef _WIN32
+    _putenv(dir);
+#else
+    setenv("SFMP_REPORT_DIR", g_mod_dir, 1);
+#endif
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(g_exit_cb != NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    CHECK(setting_is("bug_report", "0"));
+    sfmp_log_open();
+}
+
 static void test_old_runtime(void) {
     reset();
     g_api_fake.net_enable = NULL;
@@ -380,6 +454,7 @@ int main(int argc, char **argv) {
     test_online_without_ca();
     test_online_net_refused();
     test_other_game_version();
+    test_features();
     test_old_runtime();
     sfmp_log_close();
     printf("test_plugin: %d checks, %d failures\n", checks, failures);
