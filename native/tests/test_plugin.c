@@ -131,6 +131,8 @@ static void reset(void) {
 
 // ---- "the SDK's" getaddrinfo: records what it was asked --------------------------------------------------------------
 static char g_seen_node[256], g_seen_service[32];
+static _Alignas(16) unsigned char g_stack[4096];   // the guest stack the getaddrinfo override borrows from
+#define STACK_TOP ((uint64_t)(uintptr_t)(g_stack + sizeof g_stack))
 static void sdk_getaddrinfo(SarCpu *c) {
     snprintf(g_seen_node, sizeof g_seen_node, "%s", c->x[0] ? (const char *)(uintptr_t)c->x[0] : "(null)");
     snprintf(g_seen_service, sizeof g_seen_service, "%s", c->x[1] ? (const char *)(uintptr_t)c->x[1] : "(null)");
@@ -223,6 +225,7 @@ static void test_online_mode(void) {
     SarCpu c = {0};
     c.x[0] = (uint64_t)(uintptr_t)"t-1a2b-lp1.lp1.t.npln.srv.nintendo.net";
     c.x[1] = (uint64_t)(uintptr_t)"443";
+    c.sp = STACK_TOP;
     gai(&c);
     CHECK(!strcmp(g_seen_node, "127.0.0.1"));
     CHECK(!strcmp(g_seen_service, "8905"));
@@ -230,12 +233,14 @@ static void test_online_mode(void) {
     g_seen_node[0] = 0;
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)"receive-lp1.dg.srv.nintendo.net";
+    c.sp = STACK_TOP;
     gai(&c);
     CHECK(g_seen_node[0] == 0);
     CHECK(c.x[0] == 8);
     // other names pass as they are
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)"turn.example.org";
+    c.sp = STACK_TOP;
     gai(&c);
     CHECK(!strcmp(g_seen_node, "turn.example.org"));
     // the typed C++ overload does the same
@@ -243,8 +248,11 @@ static void test_online_mode(void) {
     CHECK(gai2 != NULL);
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)"gamesync.npln.nintendo.net";
+    c.sp = STACK_TOP;
     gai2(&c);
     CHECK(!strcmp(g_seen_node, "127.0.0.1"));
+    // the replacement strings live in the guest's stack (below sp), and sp is given back
+    CHECK(c.sp == STACK_TOP);
 
     // TLS trust: the lobby CA, as DER, is the one built-in certificate
     SarGuestFn sz = find("_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj");
@@ -416,6 +424,7 @@ static void test_features(void) {
     SarCpu c = {0};
     c.x[0] = (uint64_t)(uintptr_t)"gamesync.npln.nintendo.net";
     c.x[1] = (uint64_t)(uintptr_t)"443";
+    c.sp = STACK_TOP;
     gai(&c);
     CHECK(!strcmp(g_seen_node, "192.0.2.7") && !strcmp(g_seen_service, "8905"));
     CHECK(online_set_lobby("198.51.100.1", 0) == 0);       // and never after

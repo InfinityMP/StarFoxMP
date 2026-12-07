@@ -193,9 +193,22 @@ static void getaddrinfo_common(SarCpu *c, const char *label) {
     }
     if (kind == HOST_NPLN) {
         atomic_store(&g_lobby_fixed, 1);
-        c->x[0] = (uint64_t)(uintptr_t)g_cfg.server;   // guest addresses are host addresses
-        c->x[1] = (uint64_t)(uintptr_t)g_port_str;
+        // The strings must be in guest memory: the SDK hands them to the runtime's resolver service, which copies
+        // from the guest's address space only (strings in this library arrive empty: "getaddrinfo(, ) failed").
+        // They go on the guest thread's own stack, in a block below sp that the call keeps for the duration.
+        uint64_t old_sp = c->sp;
+        uint64_t block = (old_sp - 512) & ~(uint64_t)15;
+        char *node_g = (char *)(uintptr_t)block, *serv_g = node_g + 256;
+        snprintf(node_g, 256, "%s", g_cfg.server);
+        snprintf(serv_g, 16, "%s", g_port_str);
+        c->sp = block;
+        c->x[0] = block;
+        c->x[1] = block + 256;
         sfmp_trace("online: %s \"%s\" -> %s:%s", label, shown, g_cfg.server, g_port_str);
+        uint64_t r = g_api->call_original(c);
+        c->sp = old_sp;
+        ret_x(c, r);
+        return;
     }
     ret_x(c, g_api->call_original(c));
 }
