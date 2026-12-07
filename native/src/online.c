@@ -120,6 +120,36 @@ static void ov_play_history_key(SarCpu *c) {
     if (key) memset(key, 0, 0x40);   // nn::friends::PlayHistoryRegistrationKey; the game keeps 0x50 bytes for it
     ret_x(c, 0);
 }
+// Notification events the game polls every frame once signed in (vonline_update): the runtime's friend:u stub
+// hands out handle 0 and the SDK's TryWaitSystemEvent retries an invalid handle forever (the sim thread spun until
+// the watchdog aborted). The mod hands out its own events, created once and never signalled: nothing to pop.
+enum { EV_FRIENDS_QUEUE, EV_FRIEND_INVITE, EV_PURCHASED, EV_STREAMPLAY, EV_COUNT };
+static _Alignas(16) unsigned char g_quiet_events[EV_COUNT][64];
+static atomic_int g_quiet_made[EV_COUNT];   // 0 not yet, 1 being made, 2 made
+static uint64_t quiet_event(SarCpu *c, int which) {
+    uint64_t ev = (uint64_t)(uintptr_t)g_quiet_events[which];
+    int expect = 0;
+    if (atomic_compare_exchange_strong(&g_quiet_made[which], &expect, 1)) {
+        if (g_create_event) g_api->call(c, g_create_event, 3, ev, (uint64_t)0, (uint64_t)1);
+        atomic_store(&g_quiet_made[which], 2);
+    }
+    while (atomic_load(&g_quiet_made[which]) != 2) {}
+    return ev;
+}
+static void ov_friends_queue_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_FRIENDS_QUEUE)); }
+static void ov_friend_invite_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_FRIEND_INVITE)); }
+static void ov_purchased_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_PURCHASED)); }
+static void ov_streamplay_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_STREAMPLAY)); }
+// NotificationQueue::Pop: nothing queued (0x279, what the SDK answers for a queue it has not set up)
+static void ov_friends_queue_pop(SarCpu *c) { ret_x(c, 0x279); }
+static void ov_false(SarCpu *c) { ret_x(c, 0); }     // TryPop.../Pop...Info: bool, nothing there
+static void ov_void(SarCpu *c) { (void)c; }
+// nn::aoc::GetAddOnContentListChangedEvent(nn::os::SystemEvent *): the same, into the caller's object
+static void ov_aoc_event(SarCpu *c) {
+    uint64_t ev = arg_x(c, 0);
+    if (ev && g_create_event) g_api->call(c, g_create_event, 3, ev, (uint64_t)0, (uint64_t)1);
+}
+
 static void ov_clock_init(SarCpu *c) { ret_x(c, signalled_event(c, arg_x(c, 0))); }   // the event is at offset 0
 static void ov_clock_event(SarCpu *c) { (void)c; }                                      // x0 already points to it
 static void ov_clock_destroy(SarCpu *c) {
@@ -481,6 +511,16 @@ static const Reg kRegs[] = {
     {"_ZN2nn3ssl8FinalizeEv", ov_ssl_init},
     {"_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj", ov_ssl_cert_bufsize},
     {"_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj", ov_ssl_certificates},
+    {"_ZN2nn7friends17NotificationQueue10InitializeERKNS_7account3UidE", ov_ok},
+    {"_ZN2nn7friends17NotificationQueue14GetSystemEventEv", ov_friends_queue_event},
+    {"_ZN2nn7friends17NotificationQueue3PopEPNS0_16NotificationInfoE", ov_friends_queue_pop},
+    {"_ZN2nn7friends17NotificationQueue8FinalizeEv", ov_void},
+    {"_ZN2nn7friends36GetFriendInvitationNotificationEventEv", ov_friend_invite_event},
+    {"_ZN2nn7friends38TryPopFriendInvitationNotificationInfoEPNS_7account3UidEPmPvm", ov_false},
+    {"_ZN2nn2ec17GetPurchasedEventEv", ov_purchased_event},
+    {"_ZN2nn2ec20PopPurchasedItemInfoEPNS0_17PurchasedItemInfoE", ov_false},
+    {"_ZN2nn10streamplay30GetConnectionStateChangedEventEv", ov_streamplay_event},
+    {"_ZN2nn3aoc31GetAddOnContentListChangedEventEPNS_2os11SystemEventE", ov_aoc_event},
     {"nnsocketSocket", ov_socket},
     {"_ZN2nn6socket6SocketEiii", ov_socket},
     {"nnsocketSetSockOpt", ov_setsockopt},
@@ -517,12 +557,10 @@ static void seen(int i, SarCpu *c) {
 }
 #define W(i) static void w##i(SarCpu *c) { seen(i, c); kRegs[i].fn(c); }
 W(0) W(1) W(2) W(3) W(4) W(5) W(6) W(7) W(8) W(9) W(10) W(11) W(12) W(13) W(14) W(15) W(16) W(17) W(18) W(19)
-W(20) W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31) W(32) W(33) W(34) W(35) W(36) W(37) W(38) W(39)
+W(20) W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31) W(32) W(33) W(34) W(35) W(36) W(37) W(38) W(39) W(40) W(41) W(42) W(43) W(44) W(45) W(46) W(47) W(48) W(49) W(50) W(51) W(52) W(53) W(54) W(55) W(56) W(57) W(58) W(59) W(60) W(61) W(62) W(63)
 #undef W
-static const SarGuestFn kWrapped[40] = {w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16,
-                                        w17, w18, w19, w20, w21, w22, w23, w24, w25, w26, w27, w28, w29, w30, w31,
-                                        w32, w33, w34, w35, w36, w37, w38, w39};
-_Static_assert(N_REGS <= 40, "more overrides than wrappers");
+static const SarGuestFn kWrapped[64] = {w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16, w17, w18, w19, w20, w21, w22, w23, w24, w25, w26, w27, w28, w29, w30, w31, w32, w33, w34, w35, w36, w37, w38, w39, w40, w41, w42, w43, w44, w45, w46, w47, w48, w49, w50, w51, w52, w53, w54, w55, w56, w57, w58, w59, w60, w61, w62, w63};
+_Static_assert(N_REGS <= 64, "more overrides than wrappers");
 
 int online_claims(const char *name) {
     for (int i = 0; i < N_REGS; i++)
