@@ -112,6 +112,14 @@ static uint64_t signalled_event(SarCpu *c, uint64_t event) {
     return r;
 }
 static void ov_nsa_async_event(SarCpu *c) { ret_x(c, signalled_event(c, arg_x(c, 1))); }
+// nn::friends: sign-in asks the profile of the player's own account (GetProfileList) and waits on the context's
+// event; the runtime's friend:u stub hands out no event, so the wait would never end. The profile is left as it is
+// (its readers check Profile::IsValid); the context answers as the account one does.
+static void ov_play_history_key(SarCpu *c) {
+    void *key = arg_p(c, 0);
+    if (key) memset(key, 0, 0x40);   // nn::friends::PlayHistoryRegistrationKey; the game keeps 0x50 bytes for it
+    ret_x(c, 0);
+}
 static void ov_clock_init(SarCpu *c) { ret_x(c, signalled_event(c, arg_x(c, 0))); }   // the event is at offset 0
 static void ov_clock_event(SarCpu *c) { (void)c; }                                      // x0 already points to it
 static void ov_clock_destroy(SarCpu *c) {
@@ -233,6 +241,11 @@ static const Reg kRegs[] = {
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},
     {"_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", ov_show_error_code},
     {"_ZN2nn4pctl25TryBeginFreeCommunicationEb", ov_ok},
+    {"_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileEPKNS_7account23NetworkServiceAccountIdEi", ov_ok},
+    {"_ZN2nn7friends12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", ov_nsa_async_event},
+    {"_ZNK2nn7friends12AsyncContext9GetResultEv", ov_ok},
+    {"_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb",
+     ov_play_history_key},
 };
 enum { N_REGS = sizeof kRegs / sizeof kRegs[0] };
 
