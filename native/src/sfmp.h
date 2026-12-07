@@ -70,6 +70,9 @@ int online_set_lobby(const char *host, uint16_t port);
 int features_debug_mode(void);
 void features_start(void);
 void features_exit(void);
+// autopilot.c: development input from <mod_dir>/autopilot-<N>.txt (setting autopilot = 1)
+void autopilot_install(void);
+int autopilot_parse(const char *line);
 // hostmap.c
 typedef enum {
     HOST_LITERAL,     // an IPv4 literal: used as it is

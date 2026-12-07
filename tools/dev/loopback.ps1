@@ -72,7 +72,7 @@ foreach ($i in 1, 2) {
     $name = @('Fox', 'Falco')[$i - 1]
     $envs = @{
         RECOMP_MODS = 'starfoxmp'; RECOMP_INSTANCE = "$i"; SFMP_PLAYER = "$i"; SFMP_NAME = $name
-        SFMP_MODE = 'online'; SFMP_SERVER = '127.0.0.1:8905'; SFMP_VERBOSE = '1'
+        SFMP_MODE = 'online'; SFMP_SERVER = '127.0.0.1:8905'; SFMP_VERBOSE = '1'; SFMP_AUTOPILOT = '1'
     }
     foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
     # --instance N (N >= 2) gives the runtime its own save folder, log and window title; instance 1 takes no flag.
@@ -80,7 +80,8 @@ foreach ($i in 1, 2) {
     $log = "$data/recomp_run-$i.log"
     $gameArgs = @('--log', $log, '--window', 'windowed')
     if ($i -ge 2) { $gameArgs += @('--instance', "$i") }
-    Start-Process -FilePath $game -ArgumentList $gameArgs -WorkingDirectory (Split-Path $game)
+    $proc = Start-Process -FilePath $game -ArgumentList $gameArgs -WorkingDirectory (Split-Path $game) -PassThru
+    $proc.Id | Set-Content "$data/game-$i.pid"   # tools/dev/pilot.ps1 finds the window by it
     Write-Host "instance $i ($name) started"
     Start-Sleep -Seconds 5
 }
