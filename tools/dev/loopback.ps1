@@ -11,6 +11,8 @@
 param(
     [string]$Sar = "$HOME/Downloads/GAMES/StarFox/SpaceAnimalsRecomp-1.2.0",
     [string]$Server = "$HOME/Projects/mkwmp/rust/target/release/server.exe",
+    [string]$Exe,
+    [switch]$NoServer,
     [switch]$ServerOnly,
     [switch]$Stop
 )
@@ -30,6 +32,7 @@ function Stop-DevServer {
 if ($Stop) { Stop-DevServer; return }
 
 # ---- 1. the server
+if (-not $NoServer) {
 if (-not (Test-Path $Server)) { throw "no server binary at $Server (cargo build --release -p mkwmp in MKWMP's rust/)" }
 if (-not (Test-Path "$data/server.toml")) {
     & $Server host --public-ip 127.0.0.1 --name starfoxmp-dev --seat-bind 127.0.0.1:7000 --data $data --init-only | Out-Host
@@ -54,6 +57,7 @@ $listening = $pids | ForEach-Object { Get-NetTCPConnection -State Listen -Owning
     ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" } | Sort-Object -Unique
 Write-Host "server (seat $($pids[0]), lobby $($pids[1])) listening on $($listening -join ', ')"
 if ($ServerOnly) { return }
+}
 
 # ---- 2. the mod
 python "$repo/native/build_plugin.py" --install $Sar | Out-Host
@@ -61,8 +65,9 @@ Copy-Item "$data/keys/lobby-cert.pem" "$Sar/mods/starfoxmp/lobby-ca.pem"
 
 # ---- 3. two instances
 # the runtime with the plugin loader (STARFOX-RECOMP's plugin-abi build) until a release has it
-$game = "$Sar/recomp/build/full/recomp_main_plugin.exe"
-if (-not (Test-Path $game)) { $game = "$Sar/recomp/build/full/recomp_main.exe" }
+if (-not $Exe) { $Exe = "$Sar/recomp/build/full/recomp_main_plugin.exe" }
+$game = $Exe
+if (-not (Test-Path $game)) { throw "no game binary at $game (pass -Exe)" }
 foreach ($i in 1, 2) {
     $name = @('Fox', 'Falco')[$i - 1]
     $envs = @{
@@ -70,10 +75,12 @@ foreach ($i in 1, 2) {
         SFMP_MODE = 'online'; SFMP_SERVER = '127.0.0.1:8905'; SFMP_VERBOSE = '1'
     }
     foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
-    # --instance N (own saves, title) is still to come in the runtime: RECOMP_INSTANCE already reaches the mod,
-    # and --log keeps the two runtime logs apart
+    # --instance N (N >= 2) gives the runtime its own save folder, log and window title; instance 1 takes no flag.
+    # --log keeps the two runtime logs apart.
     $log = "$data/recomp_run-$i.log"
-    Start-Process -FilePath $game -ArgumentList @('--log', $log, '--window', 'windowed') -WorkingDirectory (Split-Path $game)
+    $gameArgs = @('--log', $log, '--window', 'windowed')
+    if ($i -ge 2) { $gameArgs += @('--instance', "$i") }
+    Start-Process -FilePath $game -ArgumentList $gameArgs -WorkingDirectory (Split-Path $game)
     Write-Host "instance $i ($name) started"
     Start-Sleep -Seconds 5
 }
