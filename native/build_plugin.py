@@ -24,7 +24,7 @@ ROOT = HERE.parent
 SRC = HERE / "src"
 BUILD = HERE / "build"
 MOD_ID = "starfoxmp"
-SOURCES = ["plugin.c", "config.c", "log.c", "hostmap.c", "nettrace.c", "online.c", "features.c", "autopilot.c"]
+SOURCES = ["plugin.c", "config.c", "log.c", "hostmap.c", "nettrace.c", "online.c", "features.c", "autopilot.c", "seat.c"]
 DEFAULT_ZIG = pathlib.Path.home() / "tools" / "zig-x86_64-windows-0.15.2" / "zig.exe"
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
@@ -32,7 +32,7 @@ WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 # shims for what MKWMP's plugin gives them (src/common_shims.c): the online core, the server list, updates, the bug
 # report, a JSON reader, the zip writer and the updater's checks
 COMMON = ["common/online/core.c", "common/online/servers.c", "common/online/update.c", "common/online/bugreport.c",
-          "common/online/nx_json.c", "common/zipw.c", "common/updater/upd_crypto.c", "common/updater/upd_semver.c",
+          "common/online/nx_json.c", "common/seatapi.c", "common/zipw.c", "common/updater/upd_crypto.c", "common/updater/upd_semver.c",
           "common/updater/upd_zip.c", "common_shims.c"]
 # their platform layer per target, with what it links (as MKWMP's build_plugin.py: WinHTTP, Schannel, DPAPI; libcurl
 # and OpenSSL are loaded at run time on Linux)

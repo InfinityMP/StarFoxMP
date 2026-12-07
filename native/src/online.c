@@ -90,6 +90,7 @@ static void ov_nsa_load_token(SarCpu *c) {
     char *buf = arg_p(c, 1);
     uint64_t cap = arg_x(c, 2);
     char dev[128];
+    seat_ticket_wait(30000);   // a gamertag's seat: its ticket (at once without a seat server)
     const char *token = g_cfg.ticket;
     if (!token[0]) { dev_token(dev, sizeof dev); token = dev; }
     size_t len = strlen(token);

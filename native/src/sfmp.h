@@ -72,6 +72,9 @@ void features_start(void);
 void features_exit(void);
 // autopilot.c: development input from <mod_dir>/autopilot-<N>.txt (setting autopilot = 1)
 void autopilot_install(void);
+int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)
+int seat_ticket_wait(int ms);      // 1 once the seat's ticket is in g_cfg.ticket; 0 at once without a seat server
+void seat_stop(void);
 int autopilot_parse(const char *line);
 // hostmap.c
 typedef enum {

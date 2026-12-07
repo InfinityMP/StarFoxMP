@@ -46,6 +46,7 @@ SOURCES = [
     "zipw.h", "zipw.c",
     "online/core.h", "online/core.c", "online/servers.h", "online/servers.c", "online/update.h", "online/update.c",
     "online/bugreport.h", "online/bugreport.c", "online/nx_json.h", "online/nx_json.c",
+    "seatapi.h", "seatapi.c",
     "updater/upd_crypto.h", "updater/upd_crypto.c", "updater/upd_semver.h", "updater/upd_semver.c",
     "updater/upd_zip.h", "updater/upd_zip.c", "updater/upd_tables.h",
 ]
@@ -53,6 +54,9 @@ TESTS = ["test_zipw.c", "test_bugreport.c", "test_servers.c", "test_update.c", "
 
 # MKWMP tests not ported, with the reason (build_plugin.py --test-common prints these)
 SKIPPED = [
+    ("tests/test_seatapi.c",
+     "it runs over tests/rtapi.h (mkw-recomp's plugin API); StarFoxMP's tests/test_plugin.c covers the seat sign-in "
+     "through native/src/seat.c instead"),
     ("tests/test_update.c (all but its semver part)",
      "the rest drives ui/page_about.c, ui/page_whatsnew.c and online/nextendo_auth.c through tests/fake_ui.c (MKWMP's "
      "\"ui\" extension of mkw-recomp): UI code is not vendored"),
@@ -293,7 +297,17 @@ def patch_test_update_c(t):
             "}\n")
 
 
+def patch_seatapi_h(t):
+    # MKWMP's official server is no StarFoxMP server: with no seat server set, seatapi_base answers 0 (nothing is
+    # asked of anyone). The retired name stays as MKWMP wrote it (a setting holding it is read as none).
+    return anchor_replace(t, '#define SEATAPI_DEFAULT_SERVER "http://216.238.102.237:7000"\n',
+                          "// StarFoxMP (native/vendor_mkwmp.py, patch_seatapi_h): no default server; MKWMP's official one is\n"
+                          "// not StarFoxMP's. seatapi_base answers 0 without a server set.\n"
+                          '#define SEATAPI_DEFAULT_SERVER ""\n', "seatapi.h")
+
+
 PATCHES = {
+    "src/seatapi.h": patch_seatapi_h,
     "src/online/update.c": patch_update_c,
     "src/plat_tls_win.c": patch_plat_tls_win_c,
     "src/online/bugreport.h": patch_bugreport_h,

@@ -522,6 +522,34 @@ static void test_old_runtime(void) {
     CHECK(msg && strstr(msg, "plugin API"));
 }
 
+// A gamertag account needs a seat server: without one nothing is started, nothing waits, and the token stays a
+// dev token (online.c); a bad gamertag starts nothing either.
+int seat_start(void);
+int seat_ticket_wait(int ms);
+void seat_stop(void);
+static void test_seat(void) {
+    reset();
+    CHECK(seat_start() == 0);
+    CHECK(seat_ticket_wait(1000) == 0);
+    seat_stop();
+#ifdef _WIN32
+    _putenv("SFMP_SEAT=http://127.0.0.1:1");
+    _putenv("SFMP_PIN_NAME=x");             // too short: no gamertag
+#else
+    setenv("SFMP_SEAT", "http://127.0.0.1:1", 1);
+    setenv("SFMP_PIN_NAME", "x", 1);
+#endif
+    CHECK(seat_start() == 0);
+    CHECK(seat_ticket_wait(1000) == 0);
+#ifdef _WIN32
+    _putenv("SFMP_SEAT=");
+    _putenv("SFMP_PIN_NAME=");
+#else
+    unsetenv("SFMP_SEAT");
+    unsetenv("SFMP_PIN_NAME");
+#endif
+}
+
 int main(int argc, char **argv) {
     snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
     test_hostmap();
@@ -533,6 +561,7 @@ int main(int argc, char **argv) {
     test_online_net_refused();
     test_other_game_version();
     test_features();
+    test_seat();
     test_old_runtime();
     sfmp_log_close();
     printf("test_plugin: %d checks, %d failures\n", checks, failures);
