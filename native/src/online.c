@@ -181,6 +181,29 @@ int online_set_lobby(const char *host, uint16_t port) {
     return 1;
 }
 
+// The runtime's resolver gives IPv4 answers in host byte order (127.0.0.1:8905 came back as 1.0.0.127:51490). For the
+// lobby the mod knows the right answer, so it writes it, in network order, into every IPv4 result. The guest's
+// addrinfo (FreeBSD layout, 64-bit): flags 0, family 4, socktype 8, protocol 0xc, addrlen 0x10, canonname 0x18,
+// addr 0x20, next 0x28; its sockaddr_in: len 0, family 1, port 2 (big-endian), address 4 (big-endian).
+static void fix_lobby_addrs(uint64_t ai) {
+    unsigned a, b, c3, d;
+    if (sscanf(g_cfg.server, "%u.%u.%u.%u", &a, &b, &c3, &d) != 4 || (a | b | c3 | d) > 255) return;   // a name: left as is
+    for (int n = 0; ai && n < 16; n++) {
+        const unsigned char *p = (const unsigned char *)(uintptr_t)ai;
+        int32_t family;
+        uint64_t sa, next;
+        memcpy(&family, p + 4, 4);
+        memcpy(&sa, p + 0x20, 8);
+        memcpy(&next, p + 0x28, 8);
+        if (family == 2 && sa) {
+            unsigned char *s = (unsigned char *)(uintptr_t)sa;
+            s[2] = (unsigned char)(g_cfg.port >> 8); s[3] = (unsigned char)g_cfg.port;
+            s[4] = (unsigned char)a; s[5] = (unsigned char)b; s[6] = (unsigned char)c3; s[7] = (unsigned char)d;
+        }
+        ai = next;
+    }
+}
+
 static void getaddrinfo_common(SarCpu *c, const char *label) {
     const char *node = arg_p(c, 0);
     HostKind kind = hostmap_classify(node);
@@ -205,8 +228,10 @@ static void getaddrinfo_common(SarCpu *c, const char *label) {
         c->x[0] = block;
         c->x[1] = block + 256;
         sfmp_trace("online: %s \"%s\" -> %s:%s", label, shown, g_cfg.server, g_port_str);
+        uint64_t res_out = arg_x(c, 3);   // struct addrinfo **res (read first: the call gives x0 back)
         uint64_t r = g_api->call_original(c);
         c->sp = old_sp;
+        if (r == 0 && res_out) fix_lobby_addrs(*(uint64_t *)(uintptr_t)res_out);
         ret_x(c, r);
         return;
     }
@@ -223,6 +248,62 @@ static void ov_socket(SarCpu *c) {
         ret_x(c, (uint64_t)(int64_t)-1);
         return;
     }
+    ret_x(c, g_api->call_original(c));
+}
+// Socket options: gRPC sets TCP_NODELAY and reads it back to check (grpc_set_socket_low_latency). The runtime makes
+// the host socket only at connect, so the read-back does not return what was set, and gRPC drops the socket before it
+// connects. The mod remembers int options per socket and answers the read-back with them.
+enum { OPT_SLOTS = 64 };
+static struct { int fd, level, opt, val, used; } g_opts[OPT_SLOTS];
+static atomic_flag g_opts_lock = ATOMIC_FLAG_INIT;
+static void opts_lock(void) { while (atomic_flag_test_and_set(&g_opts_lock)) {} }
+static void opts_unlock(void) { atomic_flag_clear(&g_opts_lock); }
+
+// nnsocketSetSockOpt(fd, level, option, const void *value, socklen_t len)
+static void ov_setsockopt(SarCpu *c) {
+    // the arguments are read first: the call gives x0 back as its result
+    int fd = (int)arg_x(c, 0), level = (int)arg_x(c, 1), opt = (int)arg_x(c, 2), free_slot = -1;
+    const int *v = (const int *)arg_p(c, 3);
+    uint64_t vlen = arg_x(c, 4);
+    uint64_t r = g_api->call_original(c);
+    if ((int64_t)r == 0 && v && vlen >= sizeof(int)) {
+        opts_lock();
+        int i;
+        for (i = 0; i < OPT_SLOTS; i++) {
+            if (g_opts[i].used && g_opts[i].fd == fd && g_opts[i].level == level && g_opts[i].opt == opt) break;
+            if (!g_opts[i].used && free_slot < 0) free_slot = i;
+        }
+        if (i == OPT_SLOTS) i = free_slot >= 0 ? free_slot : (fd & (OPT_SLOTS - 1));
+        g_opts[i].fd = fd; g_opts[i].level = level; g_opts[i].opt = opt; g_opts[i].val = *v; g_opts[i].used = 1;
+        opts_unlock();
+    }
+    ret_x(c, r);
+}
+// nnsocketGetSockOpt(fd, level, option, void *value, socklen_t *len)
+static void ov_getsockopt(SarCpu *c) {
+    int fd = (int)arg_x(c, 0), level = (int)arg_x(c, 1), opt = (int)arg_x(c, 2);
+    int *v = (int *)arg_p(c, 3);
+    uint32_t *len = (uint32_t *)arg_p(c, 4);
+    uint64_t r = g_api->call_original(c);
+    if (v && len && *len >= sizeof(int)) {
+        opts_lock();
+        for (int i = 0; i < OPT_SLOTS; i++)
+            if (g_opts[i].used && g_opts[i].fd == fd && g_opts[i].level == level && g_opts[i].opt == opt) {
+                *v = g_opts[i].val;
+                *len = sizeof(int);
+                r = 0;
+                break;
+            }
+        opts_unlock();
+    }
+    ret_x(c, r);
+}
+// a closed socket's options go with it (its number is given out again)
+static void ov_close(SarCpu *c) {
+    int fd = (int)arg_x(c, 0);
+    opts_lock();
+    for (int i = 0; i < OPT_SLOTS; i++) if (g_opts[i].used && g_opts[i].fd == fd) g_opts[i].used = 0;
+    opts_unlock();
     ret_x(c, g_api->call_original(c));
 }
 static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
@@ -264,6 +345,9 @@ static const Reg kRegs[] = {
     {"_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj", ov_ssl_certificates},
     {"nnsocketSocket", ov_socket},
     {"_ZN2nn6socket6SocketEiii", ov_socket},
+    {"nnsocketSetSockOpt", ov_setsockopt},
+    {"nnsocketGetSockOpt", ov_getsockopt},
+    {"nnsocketClose", ov_close},
     {"nnsocketGetAddrInfo", ov_getaddrinfo_c},
     {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", ov_getaddrinfo_cpp},
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},

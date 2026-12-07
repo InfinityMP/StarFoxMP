@@ -137,6 +137,14 @@ static void sdk_zero(SarCpu *c) { c->x[0] = 0; }
 static void sdk_getaddrinfo(SarCpu *c) {
     snprintf(g_seen_node, sizeof g_seen_node, "%s", c->x[0] ? (const char *)(uintptr_t)c->x[0] : "(null)");
     snprintf(g_seen_service, sizeof g_seen_service, "%s", c->x[1] ? (const char *)(uintptr_t)c->x[1] : "(null)");
+    if (c->x[3]) {   // answers like the runtime: one IPv4 result, address and port in host order
+        static unsigned char ai[0x30], sa[16];
+        memset(ai, 0, sizeof ai); memset(sa, 0, sizeof sa);
+        int32_t fam = 2; uint64_t sap = (uint64_t)(uintptr_t)sa;
+        memcpy(ai + 4, &fam, 4); memcpy(ai + 0x20, &sap, 8);
+        sa[0] = 16; sa[1] = 2; sa[2] = 0xC9; sa[3] = 0x22; sa[4] = 1; sa[7] = 127;
+        *(uint64_t *)(uintptr_t)c->x[3] = (uint64_t)(uintptr_t)ai;
+    }
     c->x[0] = 0;
 }
 
@@ -259,6 +267,31 @@ static void test_online_mode(void) {
         CHECK(c.x[0] == 0);
         g_original = sdk_getaddrinfo;
     }
+    // a socket option set is read back as set, even when the runtime cannot answer it yet (gRPC's TCP_NODELAY check)
+    SarGuestFn sso = find("nnsocketSetSockOpt"), gso = find("nnsocketGetSockOpt"), cls = find("nnsocketClose");
+    CHECK(sso && gso && cls);
+    if (sso && gso && cls) {
+        g_original = sdk_zero;
+        int one = 1, got = 0;
+        uint32_t len = sizeof got;
+        memset(&c, 0, sizeof c);
+        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&one; c.x[4] = sizeof one;
+        sso(&c);
+        CHECK(c.x[0] == 0);
+        memset(&c, 0, sizeof c);
+        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&got; c.x[4] = (uint64_t)(uintptr_t)&len;
+        gso(&c);
+        CHECK(c.x[0] == 0 && got == 1 && len == sizeof got);
+        memset(&c, 0, sizeof c);
+        c.x[0] = 11;
+        cls(&c);                                    // closed: its options are forgotten
+        got = 0;
+        memset(&c, 0, sizeof c);
+        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&got; c.x[4] = (uint64_t)(uintptr_t)&len;
+        gso(&c);
+        CHECK(got == 0);
+        g_original = sdk_getaddrinfo;
+    }
     // the typed C++ overload does the same
     SarGuestFn gai2 = find("_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_");
     CHECK(gai2 != NULL);
@@ -269,6 +302,21 @@ static void test_online_mode(void) {
     CHECK(!strcmp(g_seen_node, "127.0.0.1"));
     // the replacement strings live in the guest's stack (below sp), and sp is given back
     CHECK(c.sp == STACK_TOP);
+    // the lobby's IPv4 answer is written in network order (the runtime gives it byte-swapped)
+    uint64_t res = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)"t-42c42fb5-lp1.lp1.t.npln.srv.nintendo.net";
+    c.x[1] = (uint64_t)(uintptr_t)"443";
+    c.x[3] = (uint64_t)(uintptr_t)&res;
+    c.sp = STACK_TOP;
+    gai2(&c);
+    CHECK(c.x[0] == 0 && res != 0);
+    if (res) {
+        uint64_t sap; memcpy(&sap, (unsigned char *)(uintptr_t)res + 0x20, 8);
+        const unsigned char *sa = (const unsigned char *)(uintptr_t)sap;
+        CHECK(sa[2] == (g_cfg.port >> 8) && sa[3] == (g_cfg.port & 0xff));
+        CHECK(sa[4] == 127 && sa[5] == 0 && sa[6] == 0 && sa[7] == 1);
+    }
 
     // TLS trust: the lobby CA, as DER, is the one built-in certificate
     SarGuestFn sz = find("_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj");

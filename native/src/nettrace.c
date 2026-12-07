@@ -78,6 +78,7 @@ static const Entry kEntries[] = {
     {"nnsocketGetAddrInfo", D_NODE, 0},
     {"nnsocketSocket", D_SOCKET, 0},
     {"nnsocketConnect", D_FD_SA1, 0},
+    {"nnsocketFcntl", D_RAW, 0},
     {"nnsocketBind", D_FD_SA1, 0},
     {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", D_NODE, 0},
     {"_ZN2nn6socket16GetHostEntByNameEPKc", D_CSTR0, 0},
