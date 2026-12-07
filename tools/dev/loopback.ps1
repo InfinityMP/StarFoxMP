@@ -65,7 +65,11 @@ Copy-Item "$data/keys/lobby-cert.pem" "$Sar/mods/starfoxmp/lobby-ca.pem"
 
 # ---- 3. two instances
 # the runtime with the plugin loader (STARFOX-RECOMP's plugin-abi build) until a release has it
-if (-not $Exe) { $Exe = "$Sar/recomp/build/full/recomp_main_plugin.exe" }
+# the runtime with the plugin loader and --instance (SAR plugin-abi + instance), else the plugin-only build
+if (-not $Exe) {
+    $Exe = "$Sar/recomp/build/full/recomp_main_combo.exe"
+    if (-not (Test-Path $Exe)) { $Exe = "$Sar/recomp/build/full/recomp_main_plugin.exe" }
+}
 $game = $Exe
 if (-not (Test-Path $game)) { throw "no game binary at $game (pass -Exe)" }
 foreach ($i in 1, 2) {
