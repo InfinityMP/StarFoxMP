@@ -32,6 +32,8 @@ typedef struct SfmpConfig {
     char server[256];       // the lobby: host or IP the game's NPLN names are sent to
     uint16_t port;          // its NPLN TLS port (MKWMP's lobby: 8905)
     char name[33];          // the player's name, nn::account::Nickname (char[33])
+    int slot;               // 1 or 2: which local test player this instance is (setting "slot", SFMP_PLAYER, else the
+                            // runtime's RECOMP_INSTANCE); picks the dev token so one lobby tells two instances apart
     char ticket[1024];      // the lobby ticket the game presents as its account token (seat API); empty: a dev token
     char ca_file[512];      // the lobby's CA (PEM or DER); default <mod_dir>/lobby-ca.pem
 } SfmpConfig;

@@ -1,0 +1,74 @@
+# The development loop of docs/PLAN.md phase 2: a local StarFoxMP server on 127.0.0.1 and two game instances on it.
+#
+#   tools/dev/loopback.ps1 [-Sar <SpaceAnimalsRecomp install>] [-Server <server.exe>] [-ServerOnly] [-Stop]
+#
+# 1. Starts MKWMP's `server host` (the StarFoxMP lobby until it has its own build) with its data in
+#    scratch/dev-server, tickets off (require_ticket = false: the mod's dev tokens sign in as local users 1 and 2).
+# 2. Builds the mod and installs it into <Sar>/mods/starfoxmp with the server's certificate as lobby-ca.pem.
+# 3. Starts instance 1 (Fox) and instance 2 (Falco), mode online, each with its own SFMP_PLAYER and
+#    RECOMP_INSTANCE. Needs SpaceAnimalsRecomp with the plugin loader and --instance (STARFOX-RECOMP).
+# Logs: scratch/dev-server/server.log, <Sar>/mods/starfoxmp/starfoxmp.log, recomp_run.log of each instance.
+param(
+    [string]$Sar = "$HOME/Downloads/GAMES/StarFox/SpaceAnimalsRecomp-1.2.0",
+    [string]$Server = "$HOME/Projects/mkwmp/rust/target/release/server.exe",
+    [switch]$ServerOnly,
+    [switch]$Stop
+)
+$ErrorActionPreference = 'Stop'
+$repo = Resolve-Path "$PSScriptRoot/../.."
+$data = "$repo/scratch/dev-server"
+$pidFile = "$data/server.pid"
+
+function Stop-DevServer {
+    if (Test-Path $pidFile) {
+        foreach ($p in Get-Content $pidFile) {
+            try { Stop-Process -Id $p -ErrorAction Stop; Write-Host "server part $p stopped" } catch { }
+        }
+        Remove-Item $pidFile
+    }
+}
+if ($Stop) { Stop-DevServer; return }
+
+# ---- 1. the server
+if (-not (Test-Path $Server)) { throw "no server binary at $Server (cargo build --release -p mkwmp in MKWMP's rust/)" }
+if (-not (Test-Path "$data/server.toml")) {
+    & $Server host --public-ip 127.0.0.1 --name starfoxmp-dev --seat-bind 127.0.0.1:7000 --data $data --init-only | Out-Host
+}
+# `server host` rewrites server.toml at every start, so the dev loop runs its two parts from a patched copy:
+# tickets off, every listener on loopback only (a dev server is not for the LAN).
+(Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' |
+    Set-Content "$data/dev.toml"
+Stop-DevServer
+$pids = @()
+foreach ($part in 'seat', 'lobby') {
+    $p = Start-Process -FilePath $Server -ArgumentList @($part, "$data/dev.toml") -PassThru -WindowStyle Hidden `
+        -WorkingDirectory $data -RedirectStandardOutput "$data/$part.log" -RedirectStandardError "$data/$part.err.log"
+    $pids += $p.Id
+}
+$pids | Set-Content $pidFile
+Start-Sleep -Seconds 2
+foreach ($p in $pids) {
+    if (-not (Get-Process -Id $p -ErrorAction SilentlyContinue)) { Get-Content "$data/*.err.log" | Out-Host; throw "a server part exited" }
+}
+$listening = $pids | ForEach-Object { Get-NetTCPConnection -State Listen -OwningProcess $_ -ErrorAction SilentlyContinue } |
+    ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" } | Sort-Object -Unique
+Write-Host "server (seat $($pids[0]), lobby $($pids[1])) listening on $($listening -join ', ')"
+if ($ServerOnly) { return }
+
+# ---- 2. the mod
+python "$repo/native/build_plugin.py" --install $Sar | Out-Host
+Copy-Item "$data/keys/lobby-cert.pem" "$Sar/mods/starfoxmp/lobby-ca.pem"
+
+# ---- 3. two instances
+$game = "$Sar/recomp/build/full/recomp_main.exe"
+foreach ($i in 1, 2) {
+    $name = @('Fox', 'Falco')[$i - 1]
+    $envs = @{
+        RECOMP_MODS = 'starfoxmp'; RECOMP_INSTANCE = "$i"; SFMP_PLAYER = "$i"; SFMP_NAME = $name
+        SFMP_MODE = 'online'; SFMP_SERVER = '127.0.0.1:8905'; SFMP_VERBOSE = '1'
+    }
+    foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
+    Start-Process -FilePath $game -ArgumentList @('--instance', "$i", '--windowed') -WorkingDirectory (Split-Path $game)
+    Write-Host "instance $i ($name) started"
+    Start-Sleep -Seconds 5
+}

@@ -72,10 +72,11 @@ static uint64_t account_id(void) {
         h = (h ^ (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)) * 0x100000001b3ull;
     return h ? h : 1;
 }
-// Without a ticket (development against a local lobby with require_ticket off): an unsigned token naming the player.
-static void dev_token(char *out, size_t cap) {
-    snprintf(out, cap, "sfmp-dev.%s", g_cfg.name[0] ? g_cfg.name : "player");
-}
+// Without a ticket (development against a local lobby with require_ticket off): MKWMP's two local tokens, which its
+// lobby signs in as local users 1 and 2 (rust/lobby/src/users.rs SECOND_LOCAL_TOKEN), one per instance.
+static const char kDevToken1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbCIsImlzcyI6Im1rd21wIn0.";
+static const char kDevToken2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbC0yIiwiaXNzIjoibWt3bXAifQ.";
+static void dev_token(char *out, size_t cap) { snprintf(out, cap, "%s", g_cfg.slot == 2 ? kDevToken2 : kDevToken1); }
 
 static void ov_ok(SarCpu *c) { ret_x(c, 0); }
 static void ov_nsa_get_id(SarCpu *c) {
@@ -87,7 +88,7 @@ static void ov_nsa_load_token(SarCpu *c) {
     uint64_t *out_len = arg_p(c, 0);
     char *buf = arg_p(c, 1);
     uint64_t cap = arg_x(c, 2);
-    char dev[96];
+    char dev[128];
     const char *token = g_cfg.ticket;
     if (!token[0]) { dev_token(dev, sizeof dev); token = dev; }
     size_t len = strlen(token);

@@ -273,14 +273,15 @@ static void test_online_mode(void) {
     id(&c);
     CHECK(nsa != 0);
     SarGuestFn tok = find("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE");
-    char tbuf[64] = {0};
+    char tbuf[128] = {0};
     uint64_t tlen = 0;
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&tlen;
     c.x[1] = (uint64_t)(uintptr_t)tbuf;
     c.x[2] = sizeof tbuf;
     tok(&c);
-    CHECK(tlen == strlen("sfmp-dev.Fox") && !memcmp(tbuf, "sfmp-dev.Fox", tlen));
+    static const char kTok1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbCIsImlzcyI6Im1rd21wIn0.";
+    CHECK(tlen == strlen(kTok1) && !memcmp(tbuf, kTok1, tlen));
 
     // environment
     SarGuestFn env = find("_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE");
@@ -305,6 +306,29 @@ static void test_online_mode(void) {
     for (int i = 0; i < g_nov; i++)
         for (int j = i + 1; j < g_nov; j++) dup += !strcmp(g_ov[i].name, g_ov[j].name);
     CHECK(dup == 0);
+}
+
+// instance 2 (the runtime's RECOMP_INSTANCE) signs in as the lobby's second local user
+static const char *fk_cfg_get_instance2(const char *name) { return !strcmp(name, "RECOMP_INSTANCE") ? "2" : NULL; }
+static void test_online_slot2(void) {
+    reset();
+    char ca[600];
+    snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
+    write_pem(ca);
+    g_api_fake.cfg_get = fk_cfg_get_instance2;
+    set("mode", "online");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(g_cfg.slot == 2);
+    SarGuestFn tok = find("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE");
+    char tbuf[128] = {0};
+    uint64_t tlen = 0;
+    SarCpu c = {0};
+    c.x[0] = (uint64_t)(uintptr_t)&tlen;
+    c.x[1] = (uint64_t)(uintptr_t)tbuf;
+    c.x[2] = sizeof tbuf;
+    tok(&c);
+    static const char kTok2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbC0yIiwiaXNzIjoibWt3bXAifQ.";
+    CHECK(tlen == strlen(kTok2) && !memcmp(tbuf, kTok2, tlen));
 }
 
 static void test_online_without_ca(void) {
@@ -352,6 +376,7 @@ int main(int argc, char **argv) {
     test_trace_mode();
     test_trace_net();
     test_online_mode();
+    test_online_slot2();
     test_online_without_ca();
     test_online_net_refused();
     test_other_game_version();
