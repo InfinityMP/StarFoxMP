@@ -185,7 +185,11 @@ int online_set_lobby(const char *host, uint16_t port) {
 // lobby the mod knows the right answer, so it writes it, in network order, into every IPv4 result. The guest's
 // addrinfo (FreeBSD layout, 64-bit): flags 0, family 4, socktype 8, protocol 0xc, addrlen 0x10, canonname 0x18,
 // addr 0x20, next 0x28; its sockaddr_in: len 0, family 1, port 2 (big-endian), address 4 (big-endian).
+// The runtime's socket gaps the mod fills (SpaceAnimalsRecomp before net-fixes): SFMP_NET_FIXES=0 turns them off to
+// test a runtime that has them fixed.
+static int g_net_fixes = 1;
 static void fix_lobby_addrs(uint64_t ai) {
+    if (!g_net_fixes) return;
     unsigned a, b, c3, d;
     if (sscanf(g_cfg.server, "%u.%u.%u.%u", &a, &b, &c3, &d) != 4 || (a | b | c3 | d) > 255) return;   // a name: left as is
     for (int n = 0; ai && n < 16; n++) {
@@ -552,8 +556,14 @@ int online_install(void) {
         sfmp_log("online: the runtime refused its network (flags %#x; recomp.ini network = off?): staying offline", on);
         return -1;
     }
+    const char *nf = getenv("SFMP_NET_FIXES");
+    g_net_fixes = !(nf && nf[0] == '0');
+    if (!g_net_fixes) sfmp_log("online: the runtime socket fixes are off (SFMP_NET_FIXES=0)");
     int n = 0;
     for (int i = 0; i < N_REGS; i++) {
+        SarGuestFn fn = kRegs[i].fn;
+        if (!g_net_fixes && (fn == ov_socket || fn == ov_setsockopt || fn == ov_getsockopt || fn == ov_close ||
+                             fn == ov_sendmsg || fn == ov_recvmsg)) continue;
         if (g_api->override_symbol(kRegs[i].name, kWrapped[i])) n++;
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
