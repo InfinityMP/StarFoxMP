@@ -55,9 +55,18 @@ static void servers_changed(void) {
         return;
     }
     const ServerRow *r = &v.rows[0];
-    if (online_set_lobby(r->host, 0))
-        sfmp_log("servers: nearest is \"%s\" (%s, %d ms): lobby %s", r->name, r->region[0] ? r->region : "?",
-                 r->latency_ms, r->host);
+    // the row's host is the server's seat endpoint (host:port); its lobby is on the same host, at the lobby port
+    char host[96];
+    snprintf(host, sizeof host, "%s", r->host);
+    char *colon = strrchr(host, ':');
+    if (colon && strchr(host, ':') == colon) *colon = 0;   // host:port, not a bare IPv6 address
+    static char shown[96];
+    if (!strcmp(shown, host)) return;                        // the list refreshes often: say it once per choice
+    if (online_set_lobby(host, 0)) {
+        snprintf(shown, sizeof shown, "%s", host);
+        sfmp_log("servers: nearest is \"%s\" (%s, %d ms): lobby %s:%u", r->name, r->region[0] ? r->region : "?",
+                 r->latency_ms, host, (unsigned)g_cfg.port);
+    }
 }
 
 // ---- updates
