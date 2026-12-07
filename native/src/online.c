@@ -212,6 +212,19 @@ static void getaddrinfo_common(SarCpu *c, const char *label) {
     }
     ret_x(c, g_api->call_original(c));
 }
+// Sockets: the game's gRPC opens IPv6 sockets (AF_INET6 = 28 on the console) and connects to IPv4 addresses mapped into
+// IPv6. The runtime's real network is IPv4 only (an IPv6 socket stays inside the game), so the lobby never sees the
+// connection. gRPC probes IPv6 first and falls back to IPv4 when that socket cannot be made: refuse IPv6 sockets.
+enum { NN_AF_INET6 = 28 };
+static void ov_socket(SarCpu *c) {
+    if ((int)arg_x(c, 0) == NN_AF_INET6) {
+        static int said;
+        if (!said++) sfmp_log("online: IPv6 sockets refused (the runtime's network is IPv4): gRPC uses IPv4");
+        ret_x(c, (uint64_t)(int64_t)-1);
+        return;
+    }
+    ret_x(c, g_api->call_original(c));
+}
 static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
 static void ov_getaddrinfo_cpp(SarCpu *c) { getaddrinfo_common(c, "nn::socket::GetAddrInfo"); }
 
@@ -249,6 +262,8 @@ static const Reg kRegs[] = {
     {"_ZN2nn3ssl8FinalizeEv", ov_ssl_init},
     {"_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj", ov_ssl_cert_bufsize},
     {"_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj", ov_ssl_certificates},
+    {"nnsocketSocket", ov_socket},
+    {"_ZN2nn6socket6SocketEiii", ov_socket},
     {"nnsocketGetAddrInfo", ov_getaddrinfo_c},
     {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", ov_getaddrinfo_cpp},
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},

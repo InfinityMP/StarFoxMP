@@ -133,6 +133,7 @@ static void reset(void) {
 static char g_seen_node[256], g_seen_service[32];
 static _Alignas(16) unsigned char g_stack[4096];   // the guest stack the getaddrinfo override borrows from
 #define STACK_TOP ((uint64_t)(uintptr_t)(g_stack + sizeof g_stack))
+static void sdk_zero(SarCpu *c) { c->x[0] = 0; }
 static void sdk_getaddrinfo(SarCpu *c) {
     snprintf(g_seen_node, sizeof g_seen_node, "%s", c->x[0] ? (const char *)(uintptr_t)c->x[0] : "(null)");
     snprintf(g_seen_service, sizeof g_seen_service, "%s", c->x[1] ? (const char *)(uintptr_t)c->x[1] : "(null)");
@@ -243,6 +244,21 @@ static void test_online_mode(void) {
     c.sp = STACK_TOP;
     gai(&c);
     CHECK(!strcmp(g_seen_node, "turn.example.org"));
+    // IPv6 sockets are refused (gRPC falls back to IPv4); IPv4 ones pass
+    SarGuestFn sock = find("nnsocketSocket");
+    CHECK(sock != NULL);
+    if (sock) {
+        memset(&c, 0, sizeof c);
+        c.x[0] = 28; c.x[1] = 1;
+        sock(&c);
+        CHECK((int64_t)c.x[0] == -1);
+        g_original = sdk_zero;
+        memset(&c, 0, sizeof c);
+        c.x[0] = 2; c.x[1] = 1;
+        sock(&c);
+        CHECK(c.x[0] == 0);
+        g_original = sdk_getaddrinfo;
+    }
     // the typed C++ overload does the same
     SarGuestFn gai2 = find("_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_");
     CHECK(gai2 != NULL);
