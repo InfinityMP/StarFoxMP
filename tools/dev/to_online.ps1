@@ -9,19 +9,22 @@ $pilot = "$PSScriptRoot/pilot.ps1"
 $mods = "$Sar/mods/starfoxmp"
 function Get-ModLog([int]$i) { if ($i -gt 1) { "$mods/starfoxmp-$i.log" } else { "$mods/starfoxmp.log" } }
 
-# the title screen is up once the game initialised chat (the first nn::chat::Initialize, logged by the trace)
+# the title screen is up some seconds after the runtime reports frames (its log, from loopback.ps1's --log)
 $deadline = (Get-Date).AddSeconds($TimeoutSec)
 foreach ($i in $Instances) {
-    while (-not (Select-String (Get-ModLog $i) -Pattern 'nn4chat10Initialize' -Quiet -ErrorAction SilentlyContinue)) {
+    $runLog = "$PSScriptRoot/../../scratch/dev-server/recomp_run-$i.log"
+    while (-not (Select-String $runLog -Pattern 'fps \(frame [1-9]' -Quiet -ErrorAction SilentlyContinue)) {
         if ((Get-Date) -gt $deadline) { throw "instance $i did not reach the title screen" }
         Start-Sleep 3
     }
 }
-Start-Sleep 5
-foreach ($i in $Instances) { & $pilot -Instance $i A }               # title -> main menu
-Start-Sleep 10
+Start-Sleep 15
+foreach ($i in $Instances) { & $pilot -Instance $i A }               # title -> main menu (slow to take input)
+Start-Sleep 20
 foreach ($i in $Instances) { & $pilot -Instance $i DOWN DOWN A }     # Battle Mode
-Start-Sleep 8
+Start-Sleep 12
+foreach ($i in $Instances) { & $pilot -Instance $i A }               # the How to play box, shown on every visit
+Start-Sleep 4
 foreach ($i in $Instances) { & $pilot -Instance $i DOWN A }          # ONLINE BATTLE
 Start-Sleep 15
 foreach ($i in $Instances) {
