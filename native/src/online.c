@@ -1,0 +1,260 @@
+// Online mode: the game's own NPLN client, sent to a StarFoxMP lobby instead of the console maker's servers.
+//
+// Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P; see
+// docs/RE-STARFOX-2.0.0.md), so this is MKWMP's npln.c recipe, much smaller: SpaceAnimalsRecomp recompiles the SDK and
+// runs its sockets on the host (net_enable), so StarFoxMP does no socket I/O of its own. It only
+//   - turns the runtime's network on (SAR_NET_OUTBOUND | SAR_NET_NIFM_UP),
+//   - answers the network service account: available, an id derived from the player's name, and the lobby ticket as
+//     the id token (the NPLN sign-in's credential, which the lobby verifies as MKWMP's does),
+//   - answers the network clock task and the environment ("lp1"),
+//   - hands the game's OpenSSL the lobby's CA as the only trusted root (nn::ssl::BuiltInManager),
+//   - sends every NPLN name the game looks up to the lobby, and refuses the console maker's and the studio's other
+//     names (hostmap.c),
+//   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
+#include "sfmp.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---- the lobby's CA ------------------------------------------------------------------------------------------------
+static unsigned char *g_ca;
+static size_t g_ca_len;
+
+// PEM -> DER (the first certificate), or the file as it is when it is already DER.
+static int load_ca(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    static unsigned char buf[16384];
+    size_t n = fread(buf, 1, sizeof buf, f);
+    fclose(f);
+    const char *begin = n ? strstr((const char *)buf, "-----BEGIN CERTIFICATE-----") : NULL;
+    if (n < sizeof buf) buf[n] = 0;
+    if (!begin) {   // DER
+        g_ca = malloc(n);
+        if (!g_ca) return 0;
+        memcpy(g_ca, buf, n);
+        g_ca_len = n;
+        return n > 0;
+    }
+    begin += 27;
+    const char *end = strstr(begin, "-----END CERTIFICATE-----");
+    if (!end) return 0;
+    g_ca = malloc((size_t)(end - begin));
+    if (!g_ca) return 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    size_t out = 0;
+    for (const char *p = begin; p < end; p++) {
+        int v;
+        if (*p >= 'A' && *p <= 'Z') v = *p - 'A';
+        else if (*p >= 'a' && *p <= 'z') v = *p - 'a' + 26;
+        else if (*p >= '0' && *p <= '9') v = *p - '0' + 52;
+        else if (*p == '+') v = 62;
+        else if (*p == '/') v = 63;
+        else continue;   // '=', newlines
+        acc = acc << 6 | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) { bits -= 8; g_ca[out++] = (unsigned char)(acc >> bits); }
+    }
+    g_ca_len = out;
+    return out > 0;
+}
+
+// ---- the account -------------------------------------------------------------------------------------------------
+// FNV-1a 64 of "starfoxmp-user/<lowercase name>": stable per name, never 0. The lobby derives the same id from the
+// ticket's name, so friends see one id.
+static uint64_t account_id(void) {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const char *prefix = "starfoxmp-user/";
+    for (const char *p = prefix; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
+    for (const char *p = g_cfg.name[0] ? g_cfg.name : "player"; *p; p++)
+        h = (h ^ (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)) * 0x100000001b3ull;
+    return h ? h : 1;
+}
+// Without a ticket (development against a local lobby with require_ticket off): an unsigned token naming the player.
+static void dev_token(char *out, size_t cap) {
+    snprintf(out, cap, "sfmp-dev.%s", g_cfg.name[0] ? g_cfg.name : "player");
+}
+
+static void ov_ok(SarCpu *c) { ret_x(c, 0); }
+static void ov_nsa_get_id(SarCpu *c) {
+    uint64_t *o = arg_p(c, 0);
+    if (o) *o = account_id();
+    ret_x(c, 0);
+}
+static void ov_nsa_load_token(SarCpu *c) {
+    uint64_t *out_len = arg_p(c, 0);
+    char *buf = arg_p(c, 1);
+    uint64_t cap = arg_x(c, 2);
+    char dev[96];
+    const char *token = g_cfg.ticket;
+    if (!token[0]) { dev_token(dev, sizeof dev); token = dev; }
+    size_t len = strlen(token);
+    if (buf && cap >= len) {
+        memcpy(buf, token, len);
+        if (out_len) *out_len = len;
+    } else if (out_len) {
+        *out_len = 0;
+    }
+    sfmp_log("online: account token %s (%u bytes)", g_cfg.ticket[0] ? "is the lobby ticket" : "is a dev token",
+             (unsigned)len);
+    ret_x(c, 0);
+}
+// nn::account::AsyncContext and nn::time's clock task: a SystemEvent created already signalled, as MKWMP does.
+static uint64_t g_create_event, g_signal_event, g_destroy_event;
+static uint64_t signalled_event(SarCpu *c, uint64_t event) {
+    if (!event || !g_create_event || !g_signal_event) return (uint64_t)-1;
+    uint64_t r = g_api->call(c, g_create_event, 3, event, (uint64_t)0, (uint64_t)1);
+    if (!r) g_api->call(c, g_signal_event, 1, event);
+    return r;
+}
+static void ov_nsa_async_event(SarCpu *c) { ret_x(c, signalled_event(c, arg_x(c, 1))); }
+static void ov_clock_init(SarCpu *c) { ret_x(c, signalled_event(c, arg_x(c, 0))); }   // the event is at offset 0
+static void ov_clock_event(SarCpu *c) { (void)c; }                                      // x0 already points to it
+static void ov_clock_destroy(SarCpu *c) {
+    uint64_t task = arg_x(c, 0);
+    if (task && g_destroy_event) g_api->call(c, g_destroy_event, 1, task);
+}
+static void ov_nsd_env_id(SarCpu *c) {
+    char *out = arg_p(c, 0);
+    if (out) { memset(out, 0, 8); memcpy(out, "lp1", 3); }
+    ret_x(c, 0);
+}
+static void ov_nickname(SarCpu *c) {
+    if (!g_cfg.name[0]) { ret_x(c, g_api->call_original(c)); return; }   // the runtime's profile name
+    char *out = arg_p(c, 0);
+    if (out) { memset(out, 0, 33); snprintf(out, 33, "%s", g_cfg.name); }
+    ret_x(c, 0);
+}
+
+// ---- TLS trust ---------------------------------------------------------------------------------------------------
+typedef struct {
+    uint32_t id, status, size, pad;
+    uint64_t data;   // a guest pointer to the DER bytes
+} CertInfo;   // nn::ssl::BuiltInCertificateInfo, as MKWMP's GCertificateInfo
+_Static_assert(sizeof(CertInfo) == 24, "console BuiltInCertificateInfo ABI");
+static void ov_ssl_init(SarCpu *c) { ret_x(c, 0); }
+static void ov_ssl_cert_bufsize(SarCpu *c) {
+    uint32_t *out = arg_p(c, 0);
+    if (out) *out = (uint32_t)(sizeof(CertInfo) + g_ca_len);
+    ret_x(c, 0);
+}
+static void ov_ssl_certificates(SarCpu *c) {
+    uint64_t *out = arg_p(c, 0);
+    CertInfo *info = arg_p(c, 1);
+    const uint32_t *ids = arg_p(c, 3);
+    if (!g_ca || !out || !info || arg_x(c, 2) < sizeof *info + g_ca_len) { ret_x(c, (uint64_t)-1); return; }
+    memset(info, 0, sizeof *info);
+    info->id = ids ? ids[0] : 0;
+    info->size = (uint32_t)g_ca_len;
+    info->data = (uint64_t)(uintptr_t)(info + 1);
+    memcpy(info + 1, g_ca, g_ca_len);
+    *out = (uint64_t)(uintptr_t)info;
+    ret_x(c, 0);
+}
+
+// ---- names -------------------------------------------------------------------------------------------------------
+// getaddrinfo(node, service, hints, res): the lobby's name for NPLN names, a failure for the console maker's other
+// names, the rest as asked. The SDK then resolves and connects through the runtime's real sockets. The port is the
+// game's own (443) for NPLN: the lobby listens on g_cfg.port, so the service is rewritten too.
+static char g_port_str[8];
+static void getaddrinfo_common(SarCpu *c, const char *label) {
+    const char *node = arg_p(c, 0);
+    HostKind kind = hostmap_classify(node);
+    char shown[128];
+    snprintf(shown, sizeof shown, "%s", node ? node : "(null)");
+    if (kind == HOST_VENDOR) {
+        sfmp_log("online: %s \"%s\" refused (not a StarFoxMP server)", label, shown);
+        ret_x(c, (uint64_t)8);   // EAI_NONAME, the BSD value the SDK uses
+        return;
+    }
+    if (kind == HOST_NPLN) {
+        c->x[0] = (uint64_t)(uintptr_t)g_cfg.server;   // guest addresses are host addresses
+        c->x[1] = (uint64_t)(uintptr_t)g_port_str;
+        sfmp_trace("online: %s \"%s\" -> %s:%s", label, shown, g_cfg.server, g_port_str);
+    }
+    ret_x(c, g_api->call_original(c));
+}
+static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
+static void ov_getaddrinfo_cpp(SarCpu *c) { getaddrinfo_common(c, "nn::socket::GetAddrInfo"); }
+
+// ---- errors ------------------------------------------------------------------------------------------------------
+static void ov_show_error_result(SarCpu *c) {
+    uint32_t r = (uint32_t)arg_x(c, 0);
+    sfmp_log("online: the game shows error %#x (%04u-%04u), caller %#llx", r, 2000u + (r & 0x1ffu),
+             (r >> 9) & 0x1fffu, (unsigned long long)c->x[30]);
+    g_api->notice("StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)", 6);
+}
+static void ov_show_error_code(SarCpu *c) {
+    uint64_t v = arg_x(c, 0);
+    sfmp_log("online: the game shows error code %04u-%04u, caller %#llx", (unsigned)(v & 0xffffffffu),
+             (unsigned)(v >> 32), (unsigned long long)c->x[30]);
+    g_api->notice("StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)", 6);
+}
+
+typedef struct { const char *name; SarGuestFn fn; } Reg;
+static const Reg kRegs[] = {
+    {"_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE", ov_ok},
+    {"_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE", ov_nsa_get_id},
+    {"_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE", ov_nsa_load_token},
+    {"_ZN2nn7account44EnsureNetworkServiceAccountIdTokenCacheAsyncEPNS0_12AsyncContextERKNS0_10UserHandleE", ov_ok},
+    {"_ZN2nn7account12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", ov_nsa_async_event},
+    {"_ZN2nn7account12AsyncContext9GetResultEv", ov_ok},
+    {"_ZN2nn7account40ShowLicenseRequirementsForNetworkServiceERKNS0_10UserHandleE", ov_ok},
+    {"_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", ov_nickname},
+    {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask10InitializeENS_2os14EventClearModeE", ov_clock_init},
+    {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9StartTaskEv", ov_ok},
+    {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask14GetFinishEventEv", ov_clock_event},
+    {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9GetResultEv", ov_ok},
+    {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTaskD1Ev", ov_clock_destroy},
+    {"_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE", ov_nsd_env_id},
+    {"_ZN2nn3ssl10InitializeEv", ov_ssl_init},
+    {"_ZN2nn3ssl8FinalizeEv", ov_ssl_init},
+    {"_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj", ov_ssl_cert_bufsize},
+    {"_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj", ov_ssl_certificates},
+    {"nnsocketGetAddrInfo", ov_getaddrinfo_c},
+    {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", ov_getaddrinfo_cpp},
+    {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},
+    {"_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", ov_show_error_code},
+    {"_ZN2nn4pctl25TryBeginFreeCommunicationEb", ov_ok},
+};
+enum { N_REGS = sizeof kRegs / sizeof kRegs[0] };
+
+int online_claims(const char *name) {
+    for (int i = 0; i < N_REGS; i++)
+        if (!strcmp(kRegs[i].name, name)) return 1;
+    return 0;
+}
+
+static void resolve_events(void *user) {
+    (void)user;
+    g_create_event = sfmp_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
+    g_signal_event = sfmp_sym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
+    g_destroy_event = sfmp_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
+    if (!g_create_event || !g_signal_event)
+        sfmp_log("online: nn::os system events not found in the sdk: the account and clock tasks will fail");
+}
+
+int online_install(void) {
+    if (!load_ca(g_cfg.ca_file)) {
+        sfmp_log("online: no lobby CA at %s: staying offline (the game would trust nothing)", g_cfg.ca_file);
+        return -1;
+    }
+    snprintf(g_port_str, sizeof g_port_str, "%u", (unsigned)g_cfg.port);
+    uint32_t want = SAR_NET_OUTBOUND | SAR_NET_NIFM_UP;
+    uint32_t on = g_api->net_enable(want, 1);
+    if ((on & want) != want) {
+        sfmp_log("online: the runtime refused its network (flags %#x; recomp.ini network = off?): staying offline", on);
+        return -1;
+    }
+    int n = 0;
+    for (int i = 0; i < N_REGS; i++) {
+        if (g_api->override_symbol(kRegs[i].name, kRegs[i].fn)) n++;
+        else sfmp_log("online: override of %s refused", kRegs[i].name);
+    }
+    g_api->on_game_loaded(resolve_events, NULL);
+    sfmp_log("online: %d of %d overrides, lobby %s:%u, CA %u bytes, account %#llx", n, N_REGS, g_cfg.server,
+             (unsigned)g_cfg.port, (unsigned)g_ca_len, (unsigned long long)account_id());
+    return n;
+}

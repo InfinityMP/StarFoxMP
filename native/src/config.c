@@ -1,0 +1,51 @@
+// Settings: the mod's ini (the runtime's setting_get, mod-settings/starfoxmp.ini), then SFMP_* environment variables
+// over it for development (as MKWMP's MKWMP_* ones). Read once, at init.
+#include "sfmp.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+SfmpConfig g_cfg;
+
+static int get(const char *key, const char *env, char *out, size_t cap) {
+    const char *e = getenv(env);
+    if (e) {
+        snprintf(out, cap, "%s", e);
+        return 1;
+    }
+    return g_api && g_api->setting_get && g_api->setting_get(key, out, cap);
+}
+
+const char *sfmp_mode_name(SfmpMode m) {
+    return m == SFMP_TRACE ? "trace" : m == SFMP_ONLINE ? "online" : "off";
+}
+
+void sfmp_config_load(void) {
+    char v[1024];
+    memset(&g_cfg, 0, sizeof g_cfg);
+    g_cfg.mode = SFMP_TRACE;   // until the lobby side exists, the default is the debug hook (docs/PLAN.md, phase 1)
+    if (get("mode", "SFMP_MODE", v, sizeof v)) {
+        if (!strcmp(v, "off")) g_cfg.mode = SFMP_OFF;
+        else if (!strcmp(v, "trace")) g_cfg.mode = SFMP_TRACE;
+        else if (!strcmp(v, "online")) g_cfg.mode = SFMP_ONLINE;
+    }
+    if (get("net", "SFMP_NET", v, sizeof v)) g_cfg.net = atoi(v) != 0;
+    if (get("verbose", "SFMP_VERBOSE", v, sizeof v)) g_cfg.verbose = atoi(v) != 0;
+    snprintf(g_cfg.server, sizeof g_cfg.server, "127.0.0.1");
+    g_cfg.port = 8905;
+    if (get("server", "SFMP_SERVER", v, sizeof v) && v[0]) {
+        // host or host:port
+        char *colon = strrchr(v, ':');
+        if (colon && strchr(v, ':') == colon) {
+            *colon = 0;
+            int p = atoi(colon + 1);
+            if (p > 0 && p < 65536) g_cfg.port = (uint16_t)p;
+        }
+        snprintf(g_cfg.server, sizeof g_cfg.server, "%s", v);
+    }
+    if (!get("name", "SFMP_NAME", g_cfg.name, sizeof g_cfg.name) || !g_cfg.name[0]) g_cfg.name[0] = 0;
+    if (!get("ticket", "SFMP_TICKET", g_cfg.ticket, sizeof g_cfg.ticket)) g_cfg.ticket[0] = 0;
+    if (!get("ca", "SFMP_CA", g_cfg.ca_file, sizeof g_cfg.ca_file) || !g_cfg.ca_file[0])
+        snprintf(g_cfg.ca_file, sizeof g_cfg.ca_file, "%s/lobby-ca.pem", g_api && g_api->mod_dir ? g_api->mod_dir : ".");
+}

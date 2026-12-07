@@ -1,0 +1,74 @@
+// StarFoxMP: the plugin's shared declarations. One header, as MKWMP's probe.h: the runtime table, the mode, logging
+// and the guest-call helpers every part uses.
+#ifndef SFMP_H
+#define SFMP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "sar_plugin.h"
+
+#ifndef SFMP_VERSION
+#define SFMP_VERSION "dev"
+#endif
+
+// The game build this plugin knows (Star Fox for the handheld console, update 2.0.0, v131072). The addresses in
+// gameaddrs.h are for it only; the overrides by name work on any build that keeps the SDK names.
+#define SFMP_GAME_VERSION "2.0.0"
+
+// What the plugin does this run (setting "mode", env SFMP_MODE):
+//   off     loaded, nothing installed: the game runs as without the mod
+//   trace   the debug hook: every network-relevant SDK call is logged and passed on unchanged (nettrace.c).
+//           With net=1 the runtime's real network is turned on too, so the game's online start-up can be watched
+//           going as far as it gets against the real internet's DNS (names of the console maker's servers are
+//           still never resolved: hostmap.c refuses them in every mode)
+//   online  the game's online services go to an StarFoxMP lobby (online.c), and trace's logging stays on for errors
+typedef enum { SFMP_OFF = 0, SFMP_TRACE = 1, SFMP_ONLINE = 2 } SfmpMode;
+
+typedef struct SfmpConfig {
+    SfmpMode mode;
+    int net;                // trace: turn the runtime's network on (online always does)
+    int verbose;            // log every traced call (else the first few of each name, then every 256th)
+    char server[256];       // the lobby: host or IP the game's NPLN names are sent to
+    uint16_t port;          // its NPLN TLS port (MKWMP's lobby: 8905)
+    char name[33];          // the player's name, nn::account::Nickname (char[33])
+    char ticket[1024];      // the lobby ticket the game presents as its account token (seat API); empty: a dev token
+    char ca_file[512];      // the lobby's CA (PEM or DER); default <mod_dir>/lobby-ca.pem
+} SfmpConfig;
+
+extern const SarPluginApi *g_api;
+extern SfmpConfig g_cfg;
+
+// config.c
+void sfmp_config_load(void);
+const char *sfmp_mode_name(SfmpMode m);
+
+// log.c: <mod_dir>/starfoxmp.log (truncated at each start) and, for sfmp_log, the runtime's log too
+void sfmp_log_open(void);
+void sfmp_log(const char *fmt, ...);     // both logs
+void sfmp_trace(const char *fmt, ...);   // the mod's log only (high volume)
+void sfmp_log_close(void);
+
+// Arguments and result of a guest call (AArch64 procedure call standard: x0-x7 in, x0 out).
+static inline uint64_t arg_x(const SarCpu *c, int i) { return c->x[i]; }
+static inline void *arg_p(const SarCpu *c, int i) { return c->x[i] ? sar_guest_ptr(c->x[i]) : NULL; }
+static inline void ret_x(SarCpu *c, uint64_t v) { c->x[0] = v; }
+
+// A guest export by name, cached by the caller (0 when the module defines none).
+uint64_t sfmp_sym(const char *name);
+
+// nettrace.c: the debug hook. Installs its logging overrides (trace and online modes). Returns how many.
+int nettrace_install(void);
+// online.c: the redirection to a lobby (online mode). Returns how many overrides, -1 when it cannot go online.
+int online_install(void);
+// hostmap.c
+typedef enum {
+    HOST_LITERAL,     // an IPv4 literal: used as it is
+    HOST_NPLN,        // a name of the console maker's NPLN services: sent to the lobby
+    HOST_VENDOR,      // any other name of the console maker or of the game's studio (telemetry, shop, news): refused
+    HOST_OTHER,       // anything else (an ICE server the lobby names, say): the host's DNS
+} HostKind;
+HostKind hostmap_classify(const char *node);
+const char *hostmap_kind_name(HostKind k);
+
+#endif

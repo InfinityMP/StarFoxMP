@@ -1,0 +1,58 @@
+// StarFoxMP's entry point: sar_plugin_init, called by SpaceAnimalsRecomp before the game code loads.
+#include "sfmp.h"
+
+#include <stdio.h>
+#include <string.h>
+
+const SarPluginApi *g_api;
+
+// The fields of version 1 this plugin cannot do without.
+#define HAS(f) (api->size >= offsetof(SarPluginApi, f) + sizeof api->f && api->f)
+
+uint64_t sfmp_sym(const char *name) { return g_api && g_api->guest_symbol ? g_api->guest_symbol(name) : 0; }
+
+static void on_loaded(void *user) {
+    (void)user;
+    sfmp_log("game loaded: main %#llx, sdk %#llx", (unsigned long long)g_api->module_base("main"),
+             (unsigned long long)g_api->module_base("sdk"));
+}
+
+static void on_exit_cb(void *user) {
+    (void)user;
+    sfmp_log("game exiting");
+    sfmp_log_close();
+}
+
+SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_version, const char **message) {
+    static char why[256];
+    if (!api || api_version < 1 || !HAS(log) || !HAS(override_symbol) || !HAS(call_original) || !HAS(on_game_loaded) ||
+        !HAS(net_enable)) {
+        snprintf(why, sizeof why, "StarFoxMP " SFMP_VERSION " needs SpaceAnimalsRecomp's plugin API version 1 or newer.");
+        if (message) *message = why;
+        return 1;
+    }
+    g_api = api;
+    sfmp_log_open();
+    sfmp_config_load();
+    sfmp_log("StarFoxMP %s on SpaceAnimalsRecomp %s, game %s (build %s), mode %s", SFMP_VERSION,
+             api->port_version ? api->port_version : "?", api->game_version ? api->game_version : "?",
+             api->game_id ? api->game_id : "?", sfmp_mode_name(g_cfg.mode));
+    if (api->game_version && strcmp(api->game_version, SFMP_GAME_VERSION) != 0 && g_cfg.mode != SFMP_OFF) {
+        // The name overrides would still apply, but the lobby speaks to 2.0.0 games only: stay out of the way.
+        sfmp_log("game %s is not %s: StarFoxMP stays off", api->game_version, SFMP_GAME_VERSION);
+        g_cfg.mode = SFMP_OFF;
+    }
+    if (g_cfg.mode == SFMP_OFF) return 0;
+    if (g_cfg.mode == SFMP_ONLINE && online_install() < 0) {
+        g_cfg.mode = SFMP_TRACE;   // offline, but still watching: the log says why
+        if (api->notice) api->notice("StarFoxMP: not set up for online play (see mods/starfoxmp/starfoxmp.log)", 8);
+    }
+    if (g_cfg.mode == SFMP_TRACE && g_cfg.net) {
+        uint32_t on = api->net_enable(SAR_NET_OUTBOUND | SAR_NET_NIFM_UP, 1);
+        sfmp_log("trace: runtime network flags now %#x", on);
+    }
+    nettrace_install();
+    api->on_game_loaded(on_loaded, NULL);
+    if (HAS(on_exit)) api->on_exit(on_exit_cb, NULL);
+    return 0;
+}

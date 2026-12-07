@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+native/build/
+scratch/
+# symbol tables and notes derived from the game: kept out, as MKWMP's research/
+research/

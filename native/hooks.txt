@@ -1,0 +1,7 @@
+# StarFoxMP: functions whose direct calls (bl/b) must reach the mod's overrides. SpaceAnimalsRecomp merges this file
+# into its build (docs/PLUGIN-ABI.md, "Build-time hooks"); a change asks the player to rebuild.
+# Format: <module> <exported symbol> | <module> 0x<offset from the module base>.
+#
+# Version 0.1 needs none: every override is an nn:: SDK name, and main reaches the SDK through the PLT, which the
+# dispatch always sees. Game functions (the error post, the frame tick, vonline) will be listed here when the mod
+# hooks them, with the address in docs/RE-STARFOX-2.0.0.md.
