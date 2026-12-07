@@ -306,6 +306,140 @@ static void ov_close(SarCpu *c) {
     opts_unlock();
     ret_x(c, g_api->call_original(c));
 }
+// sendmsg / recvmsg: gRPC writes with sendmsg and reads with recvmsg; the runtime does not carry them (bsd command 30
+// went unanswered, then gRPC shut the socket). The mod does them with the SDK's send and recv, which it does carry.
+// The guest's msghdr (FreeBSD, 64-bit): name 0, namelen 8, iov 0x10, iovlen 0x18 (int), control 0x20,
+// controllen 0x28, flags 0x2c; an iovec is {base, len}.
+static uint64_t g_send_fn, g_recv_fn, g_errno_fn, g_errno_loc_fn;
+// A failed send or recv: the socket errno goes to the C library's errno too, as the SDK's own SendMsg/RecvMsg do
+// (gRPC reads errno through __errno_location; a stale one there made it close the socket at EAGAIN).
+static int pass_errno(SarCpu *c) {
+    int err = g_errno_fn ? (int)g_api->call(c, g_errno_fn, 0) : 0;
+    uint64_t loc = g_errno_loc_fn ? g_api->call(c, g_errno_loc_fn, 0) : 0;
+    if (loc && err) {
+        int libc = err;   // the socket layer numbers errors as BSD does; the C library as Linux does (EAGAIN 35 -> 11)
+        switch (err) {
+        case 35: libc = 11; break;    // EAGAIN / EWOULDBLOCK
+        case 36: libc = 115; break;   // EINPROGRESS
+        case 37: libc = 114; break;   // EALREADY
+        case 54: libc = 104; break;   // ECONNRESET
+        case 57: libc = 107; break;   // ENOTCONN
+        case 60: libc = 110; break;   // ETIMEDOUT
+        case 61: libc = 111; break;   // ECONNREFUSED
+        case 32: libc = 32; break;    // EPIPE
+        }
+        static int said;
+        if (!said++) sfmp_log("online: errno %d (socket) -> %d (C library), was %d", err, libc, *(int *)(uintptr_t)loc);
+        *(int *)(uintptr_t)loc = libc;
+    }
+    return err;
+}
+static int msg_iov(uint64_t msg, uint64_t *iov) {
+    const unsigned char *m = (const unsigned char *)(uintptr_t)msg;
+    int32_t n;
+    memcpy(iov, m + 0x10, 8);
+    memcpy(&n, m + 0x18, 4);
+    return *iov ? n : 0;
+}
+// nnsocketSendMsg(fd, const msghdr *msg, flags): each piece in turn; a short or failed write ends it
+static void ov_sendmsg(SarCpu *c) {
+    uint64_t fd = arg_x(c, 0), msg = arg_x(c, 1), flags = arg_x(c, 2), iov;
+    if (!g_send_fn || !msg) { ret_x(c, g_api->call_original(c)); return; }
+    int n = msg_iov(msg, &iov);
+    int64_t total = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t base, len;
+        memcpy(&base, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i), 8);
+        memcpy(&len, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i + 8), 8);
+        if (!len) continue;
+        int64_t r = (int64_t)g_api->call(c, g_send_fn, 4, fd, base, len, flags);
+        const unsigned char *b = (const unsigned char *)(uintptr_t)base;
+        sfmp_trace("online: sendmsg fd %d piece %d/%d: %llu bytes [%02x %02x %02x %02x %02x %02x] -> %lld", (int)fd, i, n,
+                   (unsigned long long)len, b[0], len > 1 ? b[1] : 0, len > 2 ? b[2] : 0, len > 3 ? b[3] : 0,
+                   len > 4 ? b[4] : 0, len > 5 ? b[5] : 0, (long long)r);
+        if (r < 0) { if (!total) { total = r; pass_errno(c); } break; }
+        total += r;
+        if ((uint64_t)r < len) break;
+    }
+    ret_x(c, (uint64_t)total);
+}
+// nnsocketRecvMsg(fd, msghdr *msg, flags): into the first piece with room (a short read, as a stream socket may give)
+static void ov_recvmsg(SarCpu *c) {
+    uint64_t fd = arg_x(c, 0), msg = arg_x(c, 1), flags = arg_x(c, 2), iov;
+    if (!g_recv_fn || !msg) { ret_x(c, g_api->call_original(c)); return; }
+    int n = msg_iov(msg, &iov);
+    for (int i = 0; i < n; i++) {
+        uint64_t base, len;
+        memcpy(&base, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i), 8);
+        memcpy(&len, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i + 8), 8);
+        if (!len) continue;
+        // gRPC's sockets are non-blocking (fcntl O_NONBLOCK), but the runtime makes the host socket at connect and
+        // loses that: a read with nothing waiting blocked until the server gave up. MSG_DONTWAIT (0x80) keeps it
+        // non-blocking: nothing waiting gives EAGAIN, and gRPC polls.
+        int64_t r = (int64_t)g_api->call(c, g_recv_fn, 4, fd, base, len, flags | 0x80);
+        int err = r < 0 ? pass_errno(c) : 0;
+        sfmp_trace("online: recvmsg fd %d piece %d/%d: room %llu flags %#llx -> %lld (errno %d)", (int)fd, i, n,
+                   (unsigned long long)len, (unsigned long long)flags, (long long)r, err);
+        if (r >= 0) {   // no source address, no control data
+            unsigned char *m = (unsigned char *)(uintptr_t)msg;
+            memset(m + 8, 0, 4);
+            memset(m + 0x28, 0, 4);
+            memset(m + 0x2c, 0, 4);
+        }
+        ret_x(c, (uint64_t)r);
+        return;
+    }
+    ret_x(c, 0);
+}
+// nnsocketPoll(pollfd *fds, nfds, timeout): traced for the lobby's sockets (a pollfd is {int fd; short events, revents})
+static void ov_poll(SarCpu *c) {
+    uint64_t fds = arg_x(c, 0), nfds = arg_x(c, 1), lr = c->x[30];
+    int64_t timeout = (int64_t)(int32_t)arg_x(c, 2);
+    int64_t r = (int64_t)(int32_t)g_api->call_original(c);
+    if (g_cfg.verbose && fds && nfds && nfds <= 16 && lr != 0x710fe2ef40) {   // not the game's 60 Hz socket-pair poll
+        char line[512];
+        int o = snprintf(line, sizeof line, "online: poll(%llu, %lld ms) -> %lld:", (unsigned long long)nfds,
+                         (long long)timeout, (long long)r);
+        for (uint64_t i = 0; i < nfds && o < (int)sizeof line - 40; i++) {
+            const unsigned char *p = (const unsigned char *)(uintptr_t)(fds + 8 * i);
+            int32_t fd; int16_t ev, rev;
+            memcpy(&fd, p, 4); memcpy(&ev, p + 4, 2); memcpy(&rev, p + 6, 2);
+            o += snprintf(line + o, sizeof line - o, " fd %d %#x/%#x", fd, (unsigned)(uint16_t)ev, (unsigned)(uint16_t)rev);
+        }
+        static atomic_int shown;
+        if (atomic_fetch_add(&shown, 1) < 400) sfmp_log("%s [caller %#llx]", line, (unsigned long long)lr);
+    }
+    ret_x(c, (uint64_t)r);
+}
+// Clocks, traced (verbose): gRPC times with clock_gettime, the game may make deadlines from the network clock
+static void ov_clock_gettime(SarCpu *c) {
+    int id = (int)arg_x(c, 0);
+    uint64_t ts = arg_x(c, 1);
+    uint64_t r = g_api->call_original(c);
+    static atomic_int shown[8];
+    if (g_cfg.verbose && ts && id >= 0 && id < 8 && atomic_fetch_add(&shown[id], 1) < 6) {
+        int64_t s, ns;
+        memcpy(&s, (const void *)(uintptr_t)ts, 8); memcpy(&ns, (const void *)(uintptr_t)(ts + 8), 8);
+        sfmp_log("online: clock_gettime(%d) -> %lld: %lld.%09lld", id, (long long)(int64_t)r, (long long)s, (long long)ns);
+    }
+    ret_x(c, r);
+}
+static void ov_net_clock_get(SarCpu *c) {
+    uint64_t out = arg_x(c, 0);
+    uint64_t r = g_api->call_original(c);
+    static atomic_int shown;
+    if (g_cfg.verbose && out && atomic_fetch_add(&shown, 1) < 6) {
+        int64_t t; memcpy(&t, (const void *)(uintptr_t)out, 8);
+        sfmp_log("online: StandardNetworkSystemClock::GetCurrentTime -> %#llx: %lld", (unsigned long long)r, (long long)t);
+    }
+    ret_x(c, r);
+}
+static void ov_net_clock_now(SarCpu *c) {
+    uint64_t r = g_api->call_original(c);
+    static atomic_int shown;
+    if (g_cfg.verbose && atomic_fetch_add(&shown, 1) < 6) sfmp_log("online: StandardNetworkSystemClock::now -> %lld", (long long)(int64_t)r);
+    ret_x(c, r);
+}
 static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
 static void ov_getaddrinfo_cpp(SarCpu *c) { getaddrinfo_common(c, "nn::socket::GetAddrInfo"); }
 
@@ -348,6 +482,13 @@ static const Reg kRegs[] = {
     {"nnsocketSetSockOpt", ov_setsockopt},
     {"nnsocketGetSockOpt", ov_getsockopt},
     {"nnsocketClose", ov_close},
+    {"nnsocketSendMsg", ov_sendmsg},
+    {"nnsocketRecvMsg", ov_recvmsg},
+    {"nnsocketPoll", ov_poll},
+    {"poll", ov_poll},
+    {"clock_gettime", ov_clock_gettime},
+    {"_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_net_clock_get},
+    {"_ZN2nn4time26StandardNetworkSystemClock3nowEv", ov_net_clock_now},
     {"nnsocketGetAddrInfo", ov_getaddrinfo_c},
     {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", ov_getaddrinfo_cpp},
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},
@@ -372,11 +513,12 @@ static void seen(int i, SarCpu *c) {
 }
 #define W(i) static void w##i(SarCpu *c) { seen(i, c); kRegs[i].fn(c); }
 W(0) W(1) W(2) W(3) W(4) W(5) W(6) W(7) W(8) W(9) W(10) W(11) W(12) W(13) W(14) W(15) W(16) W(17) W(18) W(19)
-W(20) W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31)
+W(20) W(21) W(22) W(23) W(24) W(25) W(26) W(27) W(28) W(29) W(30) W(31) W(32) W(33) W(34) W(35) W(36) W(37) W(38) W(39)
 #undef W
-static const SarGuestFn kWrapped[32] = {w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16,
-                                        w17, w18, w19, w20, w21, w22, w23, w24, w25, w26, w27, w28, w29, w30, w31};
-_Static_assert(N_REGS <= 32, "more overrides than wrappers");
+static const SarGuestFn kWrapped[40] = {w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15, w16,
+                                        w17, w18, w19, w20, w21, w22, w23, w24, w25, w26, w27, w28, w29, w30, w31,
+                                        w32, w33, w34, w35, w36, w37, w38, w39};
+_Static_assert(N_REGS <= 40, "more overrides than wrappers");
 
 int online_claims(const char *name) {
     for (int i = 0; i < N_REGS; i++)
@@ -389,6 +531,10 @@ static void resolve_events(void *user) {
     g_create_event = sfmp_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
     g_signal_event = sfmp_sym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
     g_destroy_event = sfmp_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
+    g_send_fn = sfmp_sym("nnsocketSend");
+    g_recv_fn = sfmp_sym("nnsocketRecv");
+    g_errno_fn = sfmp_sym("nnsocketGetLastErrno");
+    g_errno_loc_fn = sfmp_sym("__errno_location");
     if (!g_create_event || !g_signal_event)
         sfmp_log("online: nn::os system events not found in the sdk: the account and clock tasks will fail");
 }

@@ -42,6 +42,8 @@ if (-not (Test-Path "$data/server.toml")) {
 (Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' |
     Set-Content "$data/dev.toml"
 Stop-DevServer
+# every connection and RPC in the logs (the dev loop is for finding out what a game asks); RUST_LOG set outside wins
+if (-not $env:RUST_LOG) { $env:RUST_LOG = 'debug,h2=info,hyper=info,hyper_util=info,rustls=info,tower=info,tokio_util=info' }
 $pids = @()
 foreach ($part in 'seat', 'lobby') {
     $p = Start-Process -FilePath $Server -ArgumentList @($part, "$data/dev.toml") -PassThru -WindowStyle Hidden `

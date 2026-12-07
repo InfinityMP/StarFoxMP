@@ -1,0 +1,46 @@
+# Dev loop, one try: rebuild and install the mod, start one instance on the given exe, walk it to ONLINE BATTLE,
+# then print what the mod, the runtime's sockets and the lobby saw. The dev server must be up (loopback.ps1 -ServerOnly).
+#   tools/dev/try_online.ps1 [-Exe recomp_main_combo3.exe] [-Instance 1] [-Settle 45]
+[CmdletBinding(PositionalBinding = $false)]
+param(
+    [string]$Sar = "C:\Users\alcmo\Downloads\GAMES\StarFox\SpaceAnimalsRecomp-1.2.0",
+    [string]$Exe = "recomp_main_combo3.exe",
+    [int]$Instance = 1,
+    [int]$Settle = 45,
+    [switch]$NoBuild
+)
+$repo = Resolve-Path "$PSScriptRoot/../.."
+$data = "$repo/scratch/dev-server"
+$bin = "$Sar\recomp\build\full"
+$pidFile = "$data/game-$Instance.pid"
+if (Test-Path $pidFile) { Get-Process -Id (Get-Content $pidFile) -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2 }
+if (-not $NoBuild) {
+    python "$repo/native/build_plugin.py" --install $Sar | Select-String '^installed' | Out-Host
+    Copy-Item "$data/keys/lobby-cert.pem" "$Sar\mods\starfoxmp\lobby-ca.pem"
+}
+$log = "$data/recomp_run-$Instance.log"
+$env:RECOMP_MODS = 'starfoxmp'; $env:RECOMP_INSTANCE = "$Instance"; $env:SFMP_PLAYER = "$Instance"
+$env:SFMP_NAME = @('Fox', 'Falco', 'Peppy', 'Slippy')[($Instance - 1) % 4]; $env:SFMP_MODE = 'online'
+$env:SFMP_SERVER = '127.0.0.1:8905'; $env:SFMP_AUTOPILOT = '1'; $env:SFMP_VERBOSE = '1'
+$args2 = @('--log', $log, '--window', 'windowed')
+if ($Instance -gt 1) { $args2 = @('--instance', "$Instance") + $args2 }
+$lobbyMark = (Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+$p = Start-Process "$bin\$Exe" -ArgumentList $args2 -WorkingDirectory $bin -PassThru
+$p.Id | Set-Content $pidFile
+Start-Sleep 5
+for ($i = 0; $i -lt 60; $i++) { if (Select-String $log -Pattern 'fps \(frame [1-9]' -Quiet -ErrorAction SilentlyContinue) { break }; Start-Sleep 5 }
+Start-Sleep 20
+$pilot = "$PSScriptRoot/pilot.ps1"
+& $pilot -Instance $Instance A; Start-Sleep 25
+& $pilot -Instance $Instance DOWN DOWN A; Start-Sleep 12
+& $pilot -Instance $Instance A; Start-Sleep 4      # the How to play box
+& $pilot -Instance $Instance DOWN A; Start-Sleep $Settle
+$modLog = if ($Instance -gt 1) { "$Sar\mods\starfoxmp\starfoxmp-$Instance.log" } else { "$Sar\mods\starfoxmp\starfoxmp.log" }
+Write-Host "== mod"
+Get-Content $modLog | Where-Object { $_ -match 'onnect|sendmsg|recvmsg|online: .*(refused|of \d+)|ssl' -and $_ -notmatch '4000[02]|BuiltIn' } |
+    Select-Object -Last 30 | ForEach-Object { $_.Substring(0, [Math]::Min(220, $_.Length)) }
+Write-Host "== runtime"
+Select-String $log -Pattern '\[bsd|PANIC|\[crash \] *#[0-5] ' | Select-Object -Last 14 | ForEach-Object { $_.Line.Substring(0, [Math]::Min(220, $_.Line.Length)) }
+Write-Host "== lobby"
+Get-Content "$data/lobby.err.log" | Select-Object -Skip $lobbyMark | Select-Object -Last 30 | ForEach-Object { $_.Substring(0, [Math]::Min(300, $_.Length)) }
+& $pilot -Instance $Instance -Shot -After 0
