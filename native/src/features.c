@@ -20,8 +20,8 @@
 #include <stdio.h>
 #include <string.h>
 
-// InfinityMP's community server, the one MKWMP invites to (mkwmp native/probe/src/ui/page_community.h)
-#define DISCORD_INVITE "https://discord.gg/8G8DEZ9Ukr"
+// StarFoxMP's own Discord invitation (from INFINITY-INFRA: #general of the "Star Fox Remake" category); "" shows none
+#define DISCORD_INVITE "https://discord.gg/CE4yubxBR4"
 #define ISSUE_HINT "https://github.com/InfinityMP/starfoxmp/issues/new"
 
 static int g_core;
@@ -96,14 +96,39 @@ void features_start(void) {
         update_check_once();
     }
 
-    if (!is("discord_shown", "1")) {
+    if (DISCORD_INVITE[0] && !is("discord_shown", "1")) {
         sfmp_log("community: join StarFoxMP's Discord at %s", DISCORD_INVITE);
         if (g_api->notice) g_api->notice("StarFoxMP: join the community on Discord, " DISCORD_INVITE, 10);
         host_set(NULL, "discord_shown", "1");
     }
 }
 
+// The runtime's log of this run (cfg RECOMP_LOG_PATH: honours --log, so instance 2's own file) goes first; the
+// default names (recomp_run.log in the game folder) otherwise.
+static void report_runtime(void) {
+    static char dir[512], name[160];
+    static const char *logs[2], *const old_logs[] = {"recomp_run_precedent.log", "preparation.log", NULL};
+    static const char *const game_files[] = {"recomp.ini", NULL};
+    static BugReportRuntime rt;
+    const char *p = g_api->cfg_get ? g_api->cfg_get("RECOMP_LOG_PATH") : NULL;
+    if (!p || !*p || strlen(p) >= sizeof dir) return;
+    snprintf(dir, sizeof dir, "%s", p);
+    char *s = strrchr(dir, '/'), *b = strrchr(dir, '\\'), *cut = s > b ? s : b;
+    if (!cut) return;
+    snprintf(name, sizeof name, "%s", cut + 1);
+    *cut = 0;
+    logs[0] = name;
+    rt.log_dir = dir;
+    rt.logs = logs;
+    rt.old_logs = old_logs;
+    rt.game_files = game_files;
+    rt.settings = "recomp.ini";
+    rt.perf_log = 0;
+    bugreport_set_runtime(&rt);
+}
+
 static void bug_report(void) {
+    report_runtime();
     const char *game = g_api->cfg_get ? g_api->cfg_get("RECOMP_GAME_DIR") : NULL;
     char gamedir[512];
     snprintf(gamedir, sizeof gamedir, "%s", game && *game ? game : g_api->mod_dir);

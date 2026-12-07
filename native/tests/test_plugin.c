@@ -381,14 +381,19 @@ static int setting_is(const char *k, const char *v) {
     char out[512];
     return fk_setting_get(k, out, sizeof out) && !strcmp(out, v);
 }
+#ifndef DISCORD_INVITE_SET
+#define DISCORD_INVITE_SET 1   // features.c has StarFoxMP's invite
+#endif
 static void test_features(void) {
     reset();
     g_nsettings = 0;   // a first start: no discord_shown
     set("update", "off");
     set("mode", "trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(strstr(g_notice, "Discord") != NULL);
-    CHECK(setting_is("discord_shown", "1"));
+    if (DISCORD_INVITE_SET) {
+        CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+        CHECK(setting_is("discord_shown", "1"));
+    }
     g_notice[0] = 0;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(strstr(g_notice, "Discord") == NULL);          // once only

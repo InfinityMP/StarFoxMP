@@ -4,6 +4,7 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -24,7 +25,11 @@ static FILE *g_file;
 void sfmp_log_open(void) {
     if (g_file || !g_api || !g_api->mod_dir) return;
     char path[1024];
-    snprintf(path, sizeof path, "%s/starfoxmp.log", g_api->mod_dir);
+    // instance N > 1 of the runtime (RECOMP_INSTANCE) keeps its own log next to the first's: starfoxmp-N.log
+    const char *inst = g_api->cfg_get ? g_api->cfg_get("RECOMP_INSTANCE") : NULL;
+    int n = inst ? atoi(inst) : 0;
+    if (n > 1) snprintf(path, sizeof path, "%s/starfoxmp-%d.log", g_api->mod_dir, n);
+    else snprintf(path, sizeof path, "%s/starfoxmp.log", g_api->mod_dir);
     g_file = fopen(path, "w");
 }
 

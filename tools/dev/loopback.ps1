@@ -60,7 +60,9 @@ python "$repo/native/build_plugin.py" --install $Sar | Out-Host
 Copy-Item "$data/keys/lobby-cert.pem" "$Sar/mods/starfoxmp/lobby-ca.pem"
 
 # ---- 3. two instances
-$game = "$Sar/recomp/build/full/recomp_main.exe"
+# the runtime with the plugin loader (STARFOX-RECOMP's plugin-abi build) until a release has it
+$game = "$Sar/recomp/build/full/recomp_main_plugin.exe"
+if (-not (Test-Path $game)) { $game = "$Sar/recomp/build/full/recomp_main.exe" }
 foreach ($i in 1, 2) {
     $name = @('Fox', 'Falco')[$i - 1]
     $envs = @{
@@ -68,7 +70,10 @@ foreach ($i in 1, 2) {
         SFMP_MODE = 'online'; SFMP_SERVER = '127.0.0.1:8905'; SFMP_VERBOSE = '1'
     }
     foreach ($k in $envs.Keys) { Set-Item "env:$k" $envs[$k] }
-    Start-Process -FilePath $game -ArgumentList @('--instance', "$i", '--windowed') -WorkingDirectory (Split-Path $game)
+    # --instance N (own saves, title) is still to come in the runtime: RECOMP_INSTANCE already reaches the mod,
+    # and --log keeps the two runtime logs apart
+    $log = "$data/recomp_run-$i.log"
+    Start-Process -FilePath $game -ArgumentList @('--log', $log, '--window', 'windowed') -WorkingDirectory (Split-Path $game)
     Write-Host "instance $i ($name) started"
     Start-Sleep -Seconds 5
 }
