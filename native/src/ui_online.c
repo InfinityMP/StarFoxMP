@@ -430,7 +430,8 @@ void ui_profile_build(const SarUiBuilder *b, void *user) {
 
     if (has_account && !F.editing) {
         snprintf(text, sizeof text, a->checked ? "Registered on %s" : "On %s. The PIN has not been checked with the server yet.", host);
-        b->card(b, "profile.card", s.name, text, NULL, a->checked ? SAR_UI_TONE_OK : SAR_UI_TONE_NORMAL);
+        SarUiIcon who = {SAR_UI_ICON_AVATAR, 0, s.name};   // a disc with the gamertag's first letter
+        b->card(b, "profile.card", s.name, text, &who, a->checked ? SAR_UI_TONE_OK : SAR_UI_TONE_NORMAL);
         // one line about the profile, one about this run of the game
         if (F.local) b->text(b, SAR_UI_TONE_ERROR, kLocal[F.local]);
         else if (said) {
