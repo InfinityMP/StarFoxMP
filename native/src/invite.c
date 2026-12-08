@@ -72,34 +72,51 @@ static int hexval(char c) {
     return -1;
 }
 
-// The invitations in a GET answer: {"invites":[{"from":"..","data":"<hex>","at":..},...]}.
+// The value of "key" inside [obj, end): a quoted string's span.
+static int field_span(const char *obj, const char *end, const char *key, const char **b, const char **e) {
+    char pat[24];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    size_t n = strlen(pat);
+    for (const char *p = obj; p + n < end; p++) {
+        if (memcmp(p, pat, n)) continue;
+        const char *q = p + n;
+        while (q < end && (*q == ' ' || *q == ':')) q++;
+        if (q >= end || *q != '"') return 0;
+        const char *z = memchr(q + 1, '"', (size_t)(end - q - 1));
+        if (!z) return 0;
+        *b = q + 1;
+        *e = z;
+        return 1;
+    }
+    return 0;
+}
+
+// The invitations in a GET answer: {"invites":[{"at":..,"data":"<hex>","from":".."},...]}, fields in any order.
 int invite_parse(const char *body, void (*each)(const char *from, const unsigned char *data, size_t len)) {
     int n = 0;
-    for (const char *p = strstr(body, "\"from\""); p; p = strstr(p + 1, "\"from\"")) {
+    const char *p = strstr(body, "\"invites\"");
+    if (!p) return 0;
+    while ((p = strchr(p, '{')) != NULL) {
+        const char *end = strchr(p, '}');
+        if (!end) break;
+        const char *fb, *fe, *db, *de;
         char from[SEATAPI_NAME_MAX + 1] = "";
-        if (!seatapi_json_str(p - 1 > body ? p - 1 : p, "from", from, sizeof from)) {
-            const char *q = strchr(p + 6, '"');
-            const char *e = q ? strchr(q + 1, '"') : NULL;
-            if (q && e && (size_t)(e - q - 1) < sizeof from) { memcpy(from, q + 1, (size_t)(e - q - 1)); from[e - q - 1] = 0; }
+        if (field_span(p, end, "from", &fb, &fe) && (size_t)(fe - fb) < sizeof from) {
+            memcpy(from, fb, (size_t)(fe - fb));
+            from[fe - fb] = 0;
         }
-        const char *d = strstr(p, "\"data\"");
-        if (!d) break;
-        const char *q = strchr(d + 6, '"');
-        if (!q) break;
-        q++;
         unsigned char data[INVITE_DATA_MAX];
         size_t len = 0;
-        while (len < sizeof data && hexval(q[0]) >= 0 && hexval(q[1]) >= 0) {
-            data[len++] = (unsigned char)(hexval(q[0]) << 4 | hexval(q[1]));
-            q += 2;
+        int ok = field_span(p, end, "data", &db, &de) && (de - db) % 2 == 0 && de > db;
+        for (const char *q = db; ok && q < de && len < sizeof data; q += 2) {
+            if (hexval(q[0]) < 0 || hexval(q[1]) < 0) ok = 0;
+            else data[len++] = (unsigned char)(hexval(q[0]) << 4 | hexval(q[1]));
         }
-        if (*q != '"' || !len) continue;
-        each(from, data, len);
-        n++;
+        if (ok && len) { each(from, data, len); n++; }
+        p = end + 1;
     }
     return n;
 }
-
 static void received(const char *from, const unsigned char *data, size_t len) {
     lock();
     if (g_in_n < INVITE_QUEUE) {

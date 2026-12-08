@@ -766,6 +766,9 @@ static void test_invite_parse(void) {
     CHECK(g_inv_len == 3 && g_inv_data[0] == 0x0a && g_inv_data[1] == 0x0b && g_inv_data[2] == 0xff);
     CHECK(invite_parse("{\"invites\":[{\"from\":\"A\",\"data\":\"zz\"},{\"from\":\"Bee\",\"data\":\"01\"}]}", inv_each) == 1);
     CHECK(!strcmp(g_inv_from, "Bee"));
+    // the server's order: keys alphabetical, "data" before "from"
+    CHECK(invite_parse("{\"invites\":[{\"at\":7,\"data\":\"c0de\",\"from\":\"FoxMcCloud\"}]}", inv_each) == 1);
+    CHECK(!strcmp(g_inv_from, "FoxMcCloud") && g_inv_len == 2 && g_inv_data[0] == 0xc0);
     // the queue: send is the outgoing side; pop on an empty queue gives nothing
     unsigned char out[4];
     CHECK(!invite_pending() && invite_pop(out, sizeof out) == 0);
