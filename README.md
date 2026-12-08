@@ -95,7 +95,7 @@ For development, `tools/dev/loopback.ps1` builds the server and the mod and star
 | [`deploy/docker`](deploy/docker), `compose.yaml`, `.env.example` | the server in a container |
 | [`tools/dev`](tools/dev) | the development loop: a local server and two game instances on it |
 | [`tools/host`](tools/host) | run the seat server from a checkout (macOS, Linux) |
-| [`tools/release`](tools/release) | release signing and packaging for the updater |
+| [`tools/release`](tools/release) | `release.py`: the release's package and its `SHA256SUMS`, as [the Release workflow](.github/workflows/release.yml) builds them for a tag; notes come from [`CHANGELOG.md`](CHANGELOG.md) |
 
 ## Credits and license
 
