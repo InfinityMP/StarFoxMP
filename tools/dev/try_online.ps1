@@ -31,7 +31,13 @@ $env:SFMP_CONSENT18 = '1'
 $pinName = if ($PinName) { $PinName } else { $devTags[($Instance - 1) % 4] }
 $env:SFMP_PIN_NAME = $pinName
 $args2 = @('--log', $log, '--window', 'windowed')
-if ($Instance -gt 1) { $args2 = @('--instance', "$Instance") + $args2 }
+if ($Instance -gt 1) {
+    # Old runtimes (combo5) take --instance; newer ones (combo6 on) keep a copy apart with RECOMP_SAVE_DIR: saves there,
+    # mod-settings (the seat PIN) and mod-data beside it. Never share instance 1's save.
+    $args2 = @('--instance', "$Instance") + $args2
+    $env:RECOMP_SAVE_DIR = "$env:APPDATA\SpaceAnimalsRecomp\instance-$Instance\save"
+    New-Item -ItemType Directory -Force $env:RECOMP_SAVE_DIR | Out-Null
+} else { Remove-Item Env:RECOMP_SAVE_DIR -ErrorAction SilentlyContinue }
 $lobbyMark = (Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
 $p = Start-Process "$bin\$Exe" -ArgumentList $args2 -WorkingDirectory $bin -PassThru
 $p.Id | Set-Content $pidFile
