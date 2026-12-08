@@ -319,6 +319,8 @@ int online_set_lobby(const char *host, uint16_t port) {
     }
     return 1;
 }
+int online_lobby_fixed(void) { return atomic_load(&g_lobby_fixed); }
+
 int online_lobby(char *host, size_t host_cap, char *port, size_t port_cap) {
     if (!g_cfg.server[0]) return 0;
     atomic_store(&g_lobby_fixed, 1);

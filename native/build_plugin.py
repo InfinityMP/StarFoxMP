@@ -8,7 +8,7 @@ Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.
 starfoxmp-updater.exe, or starfoxmp-updater with starfoxmp-updater.sh on Linux) and, with --package,
 native/build/starfoxmp-mod-<version>.zip, which extracts into SpaceAnimalsRecomp's mods folder and is the asset the
 updater downloads. --install copies the mod folder into <GAMEDIR>/mods/. --test builds and runs the plugin's tests
-against a fake runtime (tests/test_plugin.c).
+against a fake runtime (tests/test_plugin.c) and a fake seat server on 127.0.0.1.
 
 The mod's game-independent modules are the NPLN mod core's (npln/mod-core, a git submodule: `git submodule update
 --init`), built here as StarFoxMP (PRODUCT). Its own tests are run there: python npln/mod-core/modcore.py --test.
@@ -20,6 +20,7 @@ Needs Zig 0.15 (--zig PATH, else zig on PATH, else ~/tools/zig-x86_64-windows-0.
 """
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -43,7 +44,7 @@ MOD_ID = "starfoxmp"
 PRODUCT = modcore.product_defines(id=MOD_ID, name="StarFoxMP", repo="InfinityMP/starfoxmp", env="SFMP",
                                   runtime="SpaceAnimalsRecomp")
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
-           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "core_host.c"]
+           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "core_host.c"]
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 INCLUDE = ["-I", str(modcore.SRC)]
@@ -184,8 +185,17 @@ def test(zig):
         cmd += ["-D_GNU_SOURCE="]
     print("+", " ".join(cmd))
     subprocess.run(cmd, check=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        r = subprocess.run([str(exe), tmp, str(HERE / "hooks.txt")])
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as side:
+        # the account's pages talk to a fake seat server on 127.0.0.1 (the mod core's tests/fake_seat.py)
+        portfile = pathlib.Path(side) / "port-seat"
+        seat = subprocess.Popen([sys.executable, "-I", str(modcore.TESTS / "fake_seat.py"), str(portfile)])
+        try:
+            modcore.wait_portfile(portfile, seat, "fake_seat.py")
+            env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+            r = subprocess.run([str(exe), tmp, str(HERE / "hooks.txt"), str(portfile)], env=env)
+        finally:
+            seat.kill()
+            seat.wait()
     return r.returncode
 
 
