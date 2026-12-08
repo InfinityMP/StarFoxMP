@@ -115,7 +115,7 @@ int invite_pending(void);                            // an invitation has arrive
 size_t invite_pop(void *out, size_t cap);            // the oldest one (0: none)
 int invite_parse(const char *body, void (*each)(const char *from, const unsigned char *data, size_t len));
 int autopilot_parse(const char *line);
-// chat.c: the game's GameChat session (nn::chat), answered by the mod in online mode (docs/VOICE-CAMERA.md)
+// chat.c: the game's GameChat session (nn::chat), answered by the mod in online mode
 enum { CHAT_ROOM_SIZE = 0xf0, CHAT_ROOM_MEMBERS = 11 };   // nn::chat::RoomInfo as the game reads it
 typedef struct ChatMember {
     uint64_t account;   // NetworkServiceAccountId

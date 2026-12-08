@@ -5,8 +5,9 @@ the PC version built from your own copy of Star Fox for the handheld console (up
 online modes to community StarFoxMP servers, as [MKWMP](https://github.com/InfinityMP/mkwmp) does for MKW.
 
 > [!WARNING]
-> **Early development.** The mod builds and passes its tests against a fake runtime, but SpaceAnimalsRecomp's plugin
-> loader is still being written, so nothing runs in the game yet. See [docs/PLAN.md](docs/PLAN.md).
+> **Early development.** Two games can meet in an online match on a local development server
+> (`tools/dev/loopback.ps1`), and the mod's page in SpaceAnimalsRecomp's menu has the server browser, debug mode,
+> bug report, updates and the community invitation. There is no public server or release yet.
 
 > [!NOTE]
 > StarFoxMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it
@@ -19,7 +20,6 @@ Star Fox runs the same online client as MKW (Nintendo's NPLN services over gRPC 
 peer-to-peer traffic. The mod, loaded by SpaceAnimalsRecomp through its plugin API, sends the game's NPLN names to a
 StarFoxMP server, hands the game that server's certificate as the one it trusts, and answers the account checks.
 The server is MKWMP's (seats, gamertags, friends, lobby, TURN relay) with the services Star Fox uses on top.
-Full picture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Modes
 
@@ -47,9 +47,8 @@ python native/build_plugin.py --install "<SpaceAnimalsRecomp folder>"
 | Path | What's there |
 | --- | --- |
 | [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect), `tests/`, `build_plugin.py`, `hooks.txt` |
-| [`docs/`](docs) | [architecture](docs/ARCHITECTURE.md), [plan](docs/PLAN.md), [reverse-engineering notes](docs/RE-STARFOX-2.0.0.md), [RPC coverage](docs/contracts/RPC-COVERAGE.md) |
-| [`tools/re`](tools/re) | module dumper, xref finder, string scanner, romfs `data.zip` lister |
-| [`tools/ghidra`](tools/ghidra) | headless Ghidra project, symbol import, decompile-by-address |
+| [`tools/dev`](tools/dev) | the development loop: a local server and two game instances on it |
+| [`tools/release`](tools/release) | release signing and packaging for the updater |
 
 ## Credits and license
 

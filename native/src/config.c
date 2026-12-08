@@ -24,7 +24,7 @@ const char *sfmp_mode_name(SfmpMode m) {
 void sfmp_config_load(void) {
     char v[1024];
     memset(&g_cfg, 0, sizeof g_cfg);
-    g_cfg.mode = SFMP_TRACE;   // until the lobby side exists, the default is the debug hook (docs/PLAN.md, phase 1)
+    g_cfg.mode = SFMP_TRACE;   // until the lobby side exists, the default is the debug hook
     if (get("mode", "SFMP_MODE", v, sizeof v)) {
         if (!strcmp(v, "off")) g_cfg.mode = SFMP_OFF;
         else if (!strcmp(v, "trace")) g_cfg.mode = SFMP_TRACE;

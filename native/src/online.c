@@ -1,7 +1,7 @@
 // Online mode: the game's own NPLN client, sent to a StarFoxMP lobby instead of the console maker's servers.
 //
-// Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P; see
-// docs/RE-STARFOX-2.0.0.md), so this is MKWMP's npln.c recipe. The sockets themselves are netsock.c's (the runtime has
+// Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P),
+// so this is MKWMP's npln.c recipe. The sockets themselves are netsock.c's (the runtime has
 // no network); this file
 //   - answers the network service account: available, an id derived from the player's name, and the lobby ticket as
 //     the id token (the NPLN sign-in's credential, which the lobby verifies as MKWMP's does),

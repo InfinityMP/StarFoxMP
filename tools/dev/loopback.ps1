@@ -1,4 +1,4 @@
-# The development loop of docs/PLAN.md phase 2: a local StarFoxMP server on 127.0.0.1 and two game instances on it.
+# The development loop: a local StarFoxMP server on 127.0.0.1 and two game instances on it.
 #
 #   tools/dev/loopback.ps1 [-Sar <SpaceAnimalsRecomp install>] [-Server <server.exe>] [-ServerOnly] [-Stop]
 #
