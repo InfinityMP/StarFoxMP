@@ -567,6 +567,90 @@ static void test_sockets(void) {
     CHECK(ret(&c) == 0 && count == 7);
     call3(pol, &c, P(two_fds), 2, 0);
     CHECK(ret(&c) == 0);
+    // a UDP socket bound to the host's own address (an ICE socket) reaches a server named by the loopback, and the
+    // answer comes back from the loopback address it wrote to
+    {
+        SarGuestFn pip = find("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEPNS_6socket6InAddrE");
+        uint8_t host[4] = {127, 0, 0, 1};
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(host);
+        if (pip) pip(&c);
+        if (pip && host[0] != 127) {
+            uint8_t any[16] = {16, 2}, mine[16] = {16, 2, 0, 0, host[0], host[1], host[2], host[3]}, s_at[16] = {0}, f2[16] = {0};
+            call3(sock, &c, 2, 2, 17);
+            int us = (int)ret(&c);
+            call3(sock, &c, 2, 2, 17);
+            int uc = (int)ret(&c);
+            call3(bnd, &c, (uint64_t)us, P(any), 16);
+            CHECK(ret(&c) == 0);
+            call3(bnd, &c, (uint64_t)uc, P(mine), 16);
+            CHECK(ret(&c) == 0);
+            len = 16; call3(gsn, &c, (uint64_t)us, P(s_at), P(&len));
+            uint8_t lo[16] = {16, 2, s_at[2], s_at[3], 127, 0, 0, 1};
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)uc; c.x[1] = P("stun"); c.x[2] = 4; c.x[4] = P(lo); c.x[5] = 16;
+            sto(&c);
+            CHECK(ret(&c) == 4);
+            p = (TPoll){us, 1, 0};
+            call3(pol, &c, P(&p), 1, 3000);
+            CHECK(ret(&c) == 1);
+            len = sizeof f2;
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)us; c.x[1] = P(buf); c.x[2] = sizeof buf; c.x[4] = P(f2); c.x[5] = P(&len);
+            rfr(&c);
+            CHECK(ret(&c) == 4 && !memcmp(f2 + 4, host, 4));
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)us; c.x[1] = P("back"); c.x[2] = 4; c.x[4] = P(f2); c.x[5] = 16;
+            sto(&c);
+            CHECK(ret(&c) == 4);
+            p = (TPoll){uc, 1, 0};
+            call3(pol, &c, P(&p), 1, 3000);
+            CHECK(ret(&c) == 1);
+            len = sizeof f2;
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)uc; c.x[1] = P(buf); c.x[2] = sizeof buf; c.x[4] = P(f2); c.x[5] = P(&len);
+            rfr(&c);
+            CHECK(ret(&c) == 4 && !memcmp(buf, "back", 4) && !memcmp(f2, lo, 8));
+            call3(cls, &c, (uint64_t)us, 0, 0);
+            call3(cls, &c, (uint64_t)uc, 0, 0);
+        }
+    }
+    // getifaddrs, as the P2P layer asks it (sysctl NET_RT_IFLISTL): one running interface with an IPv4 address
+    {
+        SarGuestFn sys = find("nnsocketSysctl");
+        CHECK(sys != NULL);
+        int32_t mib[6] = {4, 17, 0, 0, 5, 0};
+        uint64_t need = 0;
+        uint8_t list[256] = {0};
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(mib); c.x[1] = 6; c.x[3] = P(&need);
+        if (sys) sys(&c);
+        CHECK(ret(&c) == 0 && need == 136);
+        uint64_t room = 8;
+        g_errno = 0;
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(mib); c.x[1] = 6; c.x[2] = P(list); c.x[3] = P(&room);
+        if (sys) sys(&c);
+        CHECK(ret(&c) == -1 && g_errno == 12);   // ENOMEM: the C library asks again
+        room = sizeof list;
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(mib); c.x[1] = 6; c.x[2] = P(list); c.x[3] = P(&room);
+        if (sys) sys(&c);
+        CHECK(ret(&c) == 0 && room == 136);
+        const uint8_t *m = list, *dl = m + m[16], *a = list + m[0];
+        CHECK(m[0] == 56 && m[2] == 5 && m[3] == 0x0e && (m[4] & 0x10) && (m[8] & 0x40) && m[12] == 1 && m[m[18] + 7] == 8);
+        CHECK(dl[0] == 24 && dl[1] == 18 && dl[5] == 3 && !memcmp(dl + 8, "wl0", 3));
+        CHECK(a[0] == 80 && a[2] == 5 && a[3] == 0x0c && a[4] == 0xa4 && a[12] == 1 && a[a[18] + 7] == 8);
+        const uint8_t *mask = a + a[16], *ip = mask + 16, *brd = ip + 16;
+        CHECK(mask[0] == 16 && mask[1] == 2 && mask[4] == 255 && ip[0] == 16 && ip[1] == 2 && ip[4] != 0 && brd[1] == 2);
+        CHECK(a + a[0] == list + room);
+        mib[4] = 3;   // any other question: not supported
+        g_errno = 0;
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(mib); c.x[1] = 6; c.x[2] = P(list); c.x[3] = P(&room);
+        if (sys) sys(&c);
+        CHECK(ret(&c) == -1 && g_errno == 95);
+    }
     // closing: the mod's descriptors here, anything else (a file of the C library's) goes on to the SDK
     int fds[6] = {srv, cli, conn, u1, u2, ev};
     for (int i = 0; i < 6; i++) {

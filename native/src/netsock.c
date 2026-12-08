@@ -173,7 +173,7 @@ static void fail(SarCpu *c, int e) { set_errno(c, e); ret_x(c, (uint64_t)(int64_
 static void fail_host(SarCpu *c) { fail(c, game_errno(h_err())); }
 
 // ---- descriptors ----------------------------------------------------------------------------------------------------
-enum { FD_BASE = 256, FD_SLOTS = 256, OPT_SLOTS = 8 };
+enum { FD_BASE = 256, FD_SLOTS = 256, OPT_SLOTS = 8, LO_SLOTS = 4 };
 enum { K_FREE = 0, K_SOCK, K_EVENT };
 typedef struct {
     int kind;
@@ -184,6 +184,8 @@ typedef struct {
     uint64_t counter;    // K_EVENT: the eventfd's count; its socket holds one datagram while it is not 0
     int semaphore;
     struct { int level, opt, val, used; } opts[OPT_SLOTS];   // int options as the game set them, for the read-back
+    uint32_t local;      // a datagram socket bound to one of the host's own addresses (not the loopback): that address
+    struct { uint32_t ip; uint16_t port; } lo[LO_SLOTS];   // loopback addresses it sent to (see udp_out), network order
 } Fd;
 static Fd g_fds[FD_SLOTS];
 static atomic_flag g_lock = ATOMIC_FLAG_INIT;
@@ -301,7 +303,27 @@ static void ov_bind(SarCpu *c) {
     if (!fd_get((int)arg_x(c, 0), &f)) { fail(c, G_EBADF); return; }
     if (!sa_host(arg_p(c, 1), arg_x(c, 2), &a)) { fail(c, G_EAFNOSUPPORT); return; }
     local_tcp(&f, &a);
-    if (bind(f.s, (const struct sockaddr *)&a, sizeof a) != 0) { fail_host(c); return; }
+    char text[32];
+    sa_text(text, sizeof text, &a);
+    if (bind(f.s, (const struct sockaddr *)&a, sizeof a) != 0) {
+        int e = game_errno(h_err());
+        sfmp_trace("net: bind fd %d (%s) to %s -> errno %d", (int)arg_x(c, 0), f.type == 2 ? "udp" : "tcp", text, e);
+        fail(c, e);
+        return;
+    }
+    if (f.type == 2 && f.kind == K_SOCK && a.sin_addr.s_addr && *(const uint8_t *)&a.sin_addr != 127) {
+        lock();
+        g_fds[(int)arg_x(c, 0) - FD_BASE].local = a.sin_addr.s_addr;
+        unlock();
+    }
+    if (f.type == 2 || g_cfg.verbose) {
+        struct sockaddr_in got;
+        HLen glen = sizeof got;
+        memset(&got, 0, sizeof got);
+        getsockname(f.s, (struct sockaddr *)&got, &glen);
+        sfmp_trace("net: bind fd %d (%s) to %s -> port %u", (int)arg_x(c, 0), f.type == 2 ? "udp" : "tcp", text,
+                   (unsigned)ntohs(got.sin_port));
+    }
     ret_x(c, 0);
 }
 static void ov_connect(SarCpu *c) {
@@ -483,6 +505,63 @@ static int64_t do_send(const Fd *f, const void *buf, uint64_t len, int flags, co
     if (n < 0) { *err = game_errno(h_err()); return -1; }
     return n;
 }
+// A datagram socket bound to the host's network address cannot send to the loopback (Winsock: WSAEADDRNOTAVAIL), and
+// that is how ICE sockets are bound (one per interface address). A server on this machine named by 127.0.0.1 (the
+// lobby's STUN / TURN relay in a local test) is the same server at the host's own address: the datagram goes there,
+// and its answers are given back to the game as coming from the loopback address it wrote to (ICE drops a STUN or
+// TURN answer from any other address than the server's).
+static void udp_out(int fd, const Fd *f, struct sockaddr_in *to) {
+    if (f->kind != K_SOCK || f->type != 2 || !f->local || *(const uint8_t *)&to->sin_addr != 127) return;
+    uint32_t ip = to->sin_addr.s_addr;
+    int known = 0;
+    for (int i = 0; i < LO_SLOTS; i++) known |= f->lo[i].ip == ip && f->lo[i].port == to->sin_port;
+    if (!known) {
+        static atomic_uint next;
+        lock();
+        Fd *g = &g_fds[fd - FD_BASE];
+        int slot = -1;
+        for (int i = 0; i < LO_SLOTS && slot < 0; i++)
+            if (!g->lo[i].ip) slot = i;
+        if (slot < 0) slot = (int)(atomic_fetch_add(&next, 1) % LO_SLOTS);
+        if (g->kind == K_SOCK) { g->lo[slot].ip = ip; g->lo[slot].port = to->sin_port; }
+        unlock();
+        char was[32], now[32];
+        sa_text(was, sizeof was, to);
+        to->sin_addr.s_addr = f->local;
+        sa_text(now, sizeof now, to);
+        sfmp_trace("net: fd %d is bound to the host's address: datagrams for %s go to %s", fd, was, now);
+    }
+    to->sin_addr.s_addr = f->local;
+}
+static void udp_in(const Fd *f, struct sockaddr_in *from) {
+    if (f->kind != K_SOCK || f->type != 2 || !f->local || from->sin_addr.s_addr != f->local) return;
+    for (int i = 0; i < LO_SLOTS; i++)
+        if (f->lo[i].ip && f->lo[i].port == from->sin_port) { from->sin_addr.s_addr = f->lo[i].ip; return; }
+}
+// Debug mode: the datagrams of the game's UDP sockets (the P2P layer's ICE: STUN, TURN, then the game's packets). The
+// first 300 of each direction, then every 256th; a failure other than "nothing yet" is always logged.
+static void udp_trace(const char *what, int fd, const struct sockaddr_in *peer, const uint8_t *buf, uint64_t len, int64_t n, int err) {
+    static atomic_uint count[2];
+    int failed = n < 0 && err != G_EAGAIN;
+    if (n < 0 && !failed) return;
+    if (!failed) {
+        if (!g_cfg.verbose) return;
+        unsigned k = atomic_fetch_add(&count[what[0] == 's'], 1);
+        if (k >= 300 && (k & 255)) return;
+    }
+    char text[32] = "(connected)";
+    if (peer) sa_text(text, sizeof text, peer);
+    uint64_t shown = n < 0 ? len : (uint64_t)n;
+    // a STUN message: two zero bits, the type, the length, the magic cookie 0x2112a442
+    int stun = buf && shown >= 20 && buf[0] < 4 && buf[4] == 0x21 && buf[5] == 0x12 && buf[6] == 0xa4 && buf[7] == 0x42;
+    if (stun)
+        sfmp_trace("net: %s fd %d %s: %lld of %llu bytes, STUN type %#06x (errno %d)", what, fd, text, (long long)n,
+                   (unsigned long long)len, (unsigned)(buf[0] << 8 | buf[1]), err);
+    else
+        sfmp_trace("net: %s fd %d %s: %lld of %llu bytes, first %02x%02x%02x%02x (errno %d)", what, fd, text, (long long)n,
+                   (unsigned long long)len, buf && shown > 0 ? buf[0] : 0, buf && shown > 1 ? buf[1] : 0,
+                   buf && shown > 2 ? buf[2] : 0, buf && shown > 3 ? buf[3] : 0, err);
+}
 // Recv(fd, buf, len, flags) and RecvFrom(fd, buf, len, flags, sockaddr *from, socklen_t *fromlen)
 static void recv_common(SarCpu *c, int with_from) {
     Fd f;
@@ -495,6 +574,8 @@ static void recv_common(SarCpu *c, int with_from) {
     struct sockaddr_in a;
     if (!fd_get(fd, &f) || f.kind != K_SOCK) { fail(c, G_EBADF); return; }
     int64_t n = do_recv(&f, buf, len, flags, &a, &got, &err);
+    if (got) udp_in(&f, &a);
+    if (f.type == 2) udp_trace("recvfrom", fd, got ? &a : NULL, buf, len, n, err);
     if (n < 0) { fail(c, err); return; }
     if (from && fromlen) {
         if (got) sa_game(&a, from, fromlen);
@@ -512,7 +593,9 @@ static void send_common(SarCpu *c, int with_to) {
     int has_to = with_to && arg_x(c, 4);
     if (!fd_get(fd, &f) || f.kind != K_SOCK) { fail(c, G_EBADF); return; }
     if (has_to && !sa_host(arg_p(c, 4), arg_x(c, 5), &a)) { fail(c, G_EAFNOSUPPORT); return; }
+    if (has_to) udp_out(fd, &f, &a);
     int64_t n = do_send(&f, arg_p(c, 1), arg_x(c, 2), (int)arg_x(c, 3), has_to ? &a : NULL, &err);
+    if (f.type == 2) udp_trace("sendto", fd, has_to ? &a : NULL, arg_p(c, 1), arg_x(c, 2), n, err);
     if (n < 0) { fail(c, err); return; }
     ret_x(c, (uint64_t)n);
 }
@@ -578,6 +661,7 @@ static void ov_sendmsg(SarCpu *c) {
     memcpy(&name, m, 8);
     memcpy(&namelen, m + 8, 4);
     int has_to = name && sa_host(sar_guest_ptr(name), namelen, &a);
+    if (has_to) udp_out(fd, &f, &a);
     uint8_t *buf = malloc(total ? (size_t)total : 1);
     if (!buf) { fail(c, G_ENOMEM); return; }
     for (int i = 0; i < n && at < total; i++) {
@@ -607,6 +691,7 @@ static void ov_recvmsg(SarCpu *c) {
     uint8_t *buf = malloc(total ? (size_t)total : 1);
     if (!buf) { fail(c, G_ENOMEM); return; }
     int64_t r = do_recv(&f, buf, total, flags, &a, &got, &err);
+    if (got) udp_in(&f, &a);
     if (g_cfg.verbose) sfmp_trace("net: recvmsg fd %d: room %llu flags %#x -> %lld (errno %d)", fd, (unsigned long long)total, (unsigned)flags, (long long)r, err);
     if (r < 0) { free(buf); fail(c, err); return; }
     for (int i = 0; i < n && at < (uint64_t)r; i++) {
@@ -712,7 +797,21 @@ static void ov_select(SarCpu *c) {
         int64_t ms = tv[0] * 1000 + (tv[1] + 999) / 1000;
         timeout = ms < 0 ? 0 : ms > 0x7fffffff ? 0x7fffffff : (int)ms;
     }
-    if (poll_run(g, (size_t)n, timeout, &err) < 0) { fail(c, err); return; }
+    int ready = poll_run(g, (size_t)n, timeout, &err);
+    if (g_cfg.verbose) {   // debug mode: a select whose set of descriptors is new (the P2P layer's socket server)
+        static _Thread_local uint32_t last;
+        uint32_t sum = (uint32_t)n * 2654435761u;
+        for (int i = 0; i < n; i++) sum = (sum ^ (uint32_t)(g[i].fd << 4 | (g[i].events & 15))) * 16777619u;
+        if (sum != last) {
+            char line[512];
+            int o = snprintf(line, sizeof line, "net: select(%d, %d ms) -> %d:", nfds, timeout, ready);
+            for (int i = 0; i < n && o < (int)sizeof line - 40; i++)
+                o += snprintf(line + o, sizeof line - o, " fd %d %#x/%#x", g[i].fd, (unsigned)(uint16_t)g[i].events, (unsigned)(uint16_t)g[i].revents);
+            sfmp_trace("%s [caller %#llx]", line, (unsigned long long)c->x[30]);
+            last = sum;
+        }
+    }
+    if (ready < 0) { fail(c, err); return; }
     size_t bytes = (size_t)(nfds + 7) / 8;
     if (rs) memset(rs, 0, bytes);
     if (ws) memset(ws, 0, bytes);
@@ -1013,7 +1112,72 @@ static void ov_last_error(SarCpu *c) {   // GetLastError / GetLastErrno: the C l
     uint64_t loc = g_errno_loc_fn ? g_api->call(c, g_errno_loc_fn, 0) : 0;
     ret_x(c, (uint64_t)(uint32_t)(loc ? *(int *)sar_guest_ptr(loc) : t_errno));
 }
-static void ov_unsupported(SarCpu *c) { fail(c, G_EOPNOTSUPP); }   // Sysctl
+// Sysctl(int *mib, mib count, void *old, size_t *old size, void *new, new size). The one question the game asks is the
+// C library's getifaddrs, as the P2P layer (WebRTC's network manager) makes it: {CTL_NET 4, PF_ROUTE 17, 0, family,
+// NET_RT_IFLISTL 5, 0}, the interfaces as routing messages. Without an answer that layer has no network: it gathers no
+// ICE candidate, opens no UDP socket and sends no signalling ("Failed to perform NAT traversal" 20 s later).
+// The answer is one running interface with the host's address:
+//   if_msghdrl  (RTM_IFINFO 0x0e):  length 0, version 5 at 2, type 3, addrs 4 (RTA_IFP), flags 8, index 12, the
+//                                   addresses' offset 16, if_data's offset 18; then a sockaddr_dl with the name
+//   ifa_msghdrl (RTM_NEWADDR 0x0c): the same head, addrs RTA_NETMASK | RTA_IFA | RTA_BRD, then those three sockaddr_in
+// if_data is given as its first 8 bytes (its own length is the byte at 7): the game only copies it.
+enum { IFL_SIZE = 56 + 80 };
+static uint32_t host_ipv4(void);
+static size_t iflist(uint8_t *b) {
+    uint32_t ip = host_ipv4(), mask = ip == htonl(0x7f000001) ? htonl(0xff000000) : htonl(0xffffff00), brd = ip | ~mask;
+    const uint16_t flags = 0x8843;   // IFF_UP | IFF_BROADCAST | IFF_RUNNING | IFF_SIMPLEX | IFF_MULTICAST
+    const uint8_t data[8] = {6 /* IFT_ETHER */, 0, 6, 14, 2 /* LINK_STATE_UP */, 0, 0, 8};
+    static const char name[] = "wl0";
+    memset(b, 0, IFL_SIZE);
+    uint8_t *m = b;   // the interface
+    m[0] = 56; m[2] = 5; m[3] = 0x0e; m[4] = 0x10;
+    memcpy(m + 8, &flags, 2);
+    m[12] = 1; m[16] = 32; m[18] = 24;
+    memcpy(m + 24, data, 8);
+    m[32] = 24; m[33] = 18 /* AF_LINK */; m[34] = 1; m[36] = 6; m[37] = sizeof name - 1; m[38] = 6;
+    memcpy(m + 40, name, sizeof name - 1);
+    m[40 + sizeof name - 1] = 2;   // a locally administered MAC address: 02:00:<the IPv4 address>
+    memcpy(m + 40 + sizeof name + 1, &ip, 4);
+    m += 56;          // its IPv4 address
+    m[0] = 80; m[2] = 5; m[3] = 0x0c; m[4] = 0xa4;
+    memcpy(m + 8, &flags, 2);
+    m[12] = 1; m[16] = 32; m[18] = 24;
+    memcpy(m + 24, data, 8);
+    const uint32_t three[3] = {mask, ip, brd};
+    for (int i = 0; i < 3; i++) {
+        uint8_t *sa = m + 32 + 16 * i;
+        sa[0] = 16; sa[1] = G_AF_INET;
+        memcpy(sa + 4, &three[i], 4);
+    }
+    return IFL_SIZE;
+}
+static void ov_sysctl(SarCpu *c) {
+    const int32_t *mib = arg_p(c, 0);
+    uint64_t n = arg_x(c, 1), *oldlen = arg_p(c, 3);
+    uint8_t *old = arg_p(c, 2);
+    int32_t m[6] = {0};
+    if (mib) memcpy(m, mib, (n > 6 ? 6 : (size_t)n) * sizeof m[0]);
+    if (n != 6 || m[0] != 4 || m[1] != 17 || m[4] != 5 || (m[3] && m[3] != G_AF_INET) || !oldlen) {
+        sfmp_trace("net: sysctl {%d, %d, %d, %d, %d, %d} (%llu names) is not answered [caller %#llx]", m[0], m[1], m[2], m[3],
+                   m[4], m[5], (unsigned long long)n, (unsigned long long)c->x[30]);
+        fail(c, G_EOPNOTSUPP);
+        return;
+    }
+    uint8_t list[IFL_SIZE];
+    size_t size = iflist(list);
+    if (old && *oldlen < size) {
+        sfmp_trace("net: sysctl interface list: room %llu of %u", (unsigned long long)*oldlen, (unsigned)size);
+        fail(c, G_ENOMEM);
+        return;
+    }
+    if (old) {
+        memcpy(old, list, size);
+        sfmp_trace("net: sysctl interface list: wl0 %u.%u.%u.%u (getifaddrs) [caller %#llx]", list[56 + 52], list[56 + 53],
+                   list[56 + 54], list[56 + 55], (unsigned long long)c->x[30]);
+    }
+    *oldlen = size;
+    ret_x(c, 0);
+}
 // the C library's read / write / close / fcntl, and its descriptor translation: the mod's sockets, or the SDK's files
 static void ov_libc_close(SarCpu *c) { if (fd_mine((int)arg_x(c, 0))) close_fd(c, (int)arg_x(c, 0)); else ret_x(c, g_api->call_original(c)); }
 static void ov_libc_read(SarCpu *c) { if (fd_mine((int)arg_x(c, 0))) ov_read(c); else ret_x(c, g_api->call_original(c)); }
@@ -1048,6 +1212,11 @@ static void ov_zero(SarCpu *c) { ret_x(c, 0); }
 static void ov_nothing(SarCpu *c) { (void)c; }
 static void ov_nifm_ip(SarCpu *c) {   // GetCurrentPrimaryIpAddress(in_addr *)
     uint32_t ip = host_ipv4();
+    if (g_cfg.verbose) {
+        static atomic_uint shown;
+        if (atomic_fetch_add(&shown, 1) < 8)
+            sfmp_trace("net: GetCurrentPrimaryIpAddress [caller %#llx]", (unsigned long long)c->x[30]);
+    }
     if (arg_x(c, 0)) memcpy(arg_p(c, 0), &ip, 4);
     ret_x(c, 0);
 }
@@ -1112,7 +1281,7 @@ static const struct { const char *name; SarGuestFn fn; } kNet[] = {
     {"nnsocketEventFdRead", ov_eventfd_read}, {S "11EventFdReadEiPm", ov_eventfd_read},
     {"nnsocketEventFdWrite", ov_eventfd_write}, {S "12EventFdWriteEim", ov_eventfd_write},
     {"nnsocketGetLastErrno", ov_last_error}, {S "12GetLastErrnoEv", ov_last_error}, {S "12GetLastErrorEv", ov_last_error},
-    {"nnsocketSysctl", ov_unsupported}, {S "6SysctlEPimPvPmS2_m", ov_unsupported},
+    {"nnsocketSysctl", ov_sysctl}, {S "6SysctlEPimPvPmS2_m", ov_sysctl},
     {"_nnmusl_socket_TranslateNnmuslFileDescriptorOrPassThrough", ov_translate_fd},
     // nifm
     {"_ZN2nn4nifm18IsNetworkAvailableEv", ov_true},
