@@ -159,7 +159,7 @@ void ui_welcome_cover(float w, float h, float pw, float ph, float uv[4]) {
 static void draw_card(const SarUiCanvas *c, void *user) {
     (void)user;
     Quads q = {.n = 0};
-    const float W = c->width, H = c->height, m = CARD_MARGIN * (c->scale > 0 ? c->scale : 1);
+    const float W = c->width, H = c->height;
     const uint32_t white = plat_load(&g_white), bg = plat_load(&g_bg);
     const int32_t pw = plat_load(&g_bg_w), ph = plat_load(&g_bg_h);
     if (!c->triangles || !(W > 0) || !(H > 0)) return;
@@ -170,7 +170,7 @@ static void draw_card(const SarUiCanvas *c, void *user) {
     } else {
         quad(&q, white, 0, 0, W, H, 0, 0, 1, 1, RGBA(8, 10, 32, 255), W, H);
     }
-    if (W > 2 * m && H > 2 * m) quad(&q, white, m, m, W - m, H - m, 0, 0, 1, 1, RGBA(35, 36, 40, 235), W, H);
+    // no card over the art: the picture is dark in the middle, where the logo, the texts and Join sit
     if (!q.n) return;
     SarDrawList list = {.vtx = q.vtx, .idx = q.idx, .cmd = q.cmd, .n_vtx = q.n * 4, .n_idx = q.n * 6, .n_cmd = q.n};
     c->triangles(c, &list, 1);

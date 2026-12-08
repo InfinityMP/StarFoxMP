@@ -2018,18 +2018,18 @@ static void test_welcome(void) {
     // the pictures come from the worker: the logo on the card, the art under it, cut to the column's box, and the
     // dark card over the art, 22 units inside the box
     if (pictured) {
-        for (int i = 0; i < 400 && !(g_built.images == 1 && g_drawn.cmds == 2 && tex_side(g_drawn.texture[0], 0) > 2); i++) {
+        for (int i = 0; i < 400 && !(g_built.images == 1 && g_drawn.cmds == 1 && tex_side(g_drawn.texture[0], 0) > 2); i++) {
             usleep(50000);
             page_build("welcome", 0);
         }
         int w = tex_side(g_drawn.texture[0], 0), h = tex_side(g_drawn.texture[0], 1);
         CHECK(g_built.images == 1 && g_image && tex_side(g_image, 0) > 2 && g_image != g_drawn.texture[0]);
-        CHECK(g_drawn.cmds == 2 && w > 2 && h > 2 && tex_side(g_drawn.texture[1], 0) == 2);
+        CHECK(g_drawn.cmds == 1 && w > 2 && h > 2);   // the art alone: no card over it
         if (w > 2 && h > 2) {
             ui_welcome_cover(660, 420, (float)w, (float)h, uv);
             CHECK(about(g_drawn.uv[0], uv[0]) && about(g_drawn.uv[1], uv[1]) && about(g_drawn.uv[2], uv[2]) && about(g_drawn.uv[3], uv[3]));
         }
-        CHECK(about(g_drawn.card[0], 22) && about(g_drawn.card[1], 22) && about(g_drawn.card[2], 660 - 22) && about(g_drawn.card[3], 420 - 22));
+        // (no card: the picture is the whole background)
         // the logo is also the popup's icon, Community's in the sidebar and its card's
         for (int i = 0; i < 400 && !(nav_icon("community") && page_icon("welcome")); i++) usleep(50000);
         CHECK(nav_icon("community") == g_image && page_icon("welcome") == g_image && nav_icon("updates") == 0);
@@ -2068,7 +2068,7 @@ static void test_welcome(void) {
         usleep(100000);
     }
     CHECK(g_built.columns == 2 && g_built.images == 0 && g_built.buttons == 2 && g_column[0].flags == SAR_UI_COLUMN_DARK);
-    CHECK(g_drawn.cmds == 2 && g_drawn.texture[0] == g_drawn.texture[1] && tex_side(g_drawn.texture[0], 0) == 2);
+    CHECK(g_drawn.cmds == 1 && tex_side(g_drawn.texture[0], 0) == 2);   // a plain dark ground
     CHECK(nav_icon("community") == 0 && page_icon("welcome") == 0);
     welcome_end();
     // a runtime that makes no textures: nothing is drawn under the column, which keeps the player's theme
