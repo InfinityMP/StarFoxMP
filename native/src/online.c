@@ -375,8 +375,12 @@ static void ov_game_log(SarCpu *c) {
                  printable_str(fmt, 120) ? fmt : "?");
     if (printable_str(chan, 64)) {
         static const char *const kChans[] = {"online", "netgameflow", "taskqueue", "npln", "lobby", "net", "frontend", "ui", "menu", "party"};
+        // The game's scripts log on "script", with the script as the file: the online ones are wanted (net_manager's
+        // "START join_ready_server", "mms: {}, lsa: {}, msk: {}", ... once eclipse.net_flow_verbose is true, below).
+        int script = !strcmp(chan, "script") && printable_str(file, 200) &&
+                     (strstr(file, "net_") || strstr(file, "lobby") || strstr(file, "invite") || strstr(file, "matchmak"));
         for (size_t i = 0; i < sizeof kChans / sizeof kChans[0]; i++)
-            if (strstr(chan, kChans[i])) {
+            if (script || strstr(chan, kChans[i])) {
                 char text[900];
                 if (printable_str(fmt, 400)) format_game_log(text, sizeof text, fmt, c->sp + 0x18);
                 else snprintf(text, sizeof text, "?");
@@ -438,6 +442,11 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
             o += snprintf(line + o, sizeof line - o, " [%#llx seq %d]", (unsigned long long)rd64(p + 0x198d0 + 0x60ull * i + 0x30),
                           (int)rd32(p + 0x198d0 + 0x60ull * i + 0x5c));
     }
+    // What an invited player waits for (net_manager's join_ready_server): the matchmaking lobby (slot 1), and in it
+    // the host's address (platform+0x19ee8, set once the peer-to-peer link to the host is up) and the server key.
+    o += snprintf(line + o, sizeof line - o, "; mm: lobby1 %#llx server %#llx/%#x joinable %u/%u",
+                  (unsigned long long)rd64(p + 0x19638), (unsigned long long)rd64(p + 0x19ee8), rd32(p + 0x19ef0),
+                  rd8(p + 0x196d0), rd8(p + 0x196d1));
     uint64_t on = rd64(p + 0x10);
     if (guest_ok(on)) {
         o += snprintf(line + o, sizeof line - o, "; online pending %u primary %u", rd8(on + 0x60), rd32(on + 0x154));
@@ -482,6 +491,13 @@ static void ov_cvar_get(SarCpu *c) {
     if (name && out && printable_str(name, 40) && !strcmp(name, "net.use_netgameflow")) {
         static int said;
         if (!said++) sfmp_log("online: net.use_netgameflow answered true (the game's online lobby flow)");
+        *(uint8_t *)(uintptr_t)out = 1;
+    }
+    // Debug mode: the scripts' own trace of the online flow (data/eclipse/mp/net_manager.vscript: what an accepted
+    // invitation waits for, and which step gives up). A bool cvar (the read answers its type, 1), false by default.
+    if (g_cfg.verbose && r == 1 && name && out && printable_str(name, 40) && !strcmp(name, "eclipse.net_flow_verbose")) {
+        static int said;
+        if (!said++) sfmp_log("online: eclipse.net_flow_verbose answered true (debug mode: the scripts trace the online flow)");
         *(uint8_t *)(uintptr_t)out = 1;
     }
     ret_x(c, r);
