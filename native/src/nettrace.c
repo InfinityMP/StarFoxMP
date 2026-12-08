@@ -251,7 +251,8 @@ int online_claims(const char *name);
 int nettrace_install(void) {
     int n = 0, skipped = 0;
     for (int i = 0; i < N_ENTRIES; i++) {
-        if ((g_cfg.mode == SFMP_ONLINE && online_claims(kEntries[i].name)) || netsock_claims(kEntries[i].name)) { skipped++; continue; }
+        if ((g_cfg.mode == SFMP_ONLINE && online_claims(kEntries[i].name)) || netsock_claims(kEntries[i].name) ||
+            chat_claims(kEntries[i].name)) { skipped++; continue; }
         g_installed[i] = g_api->override_symbol(kEntries[i].name, kGates[i]);
         if (g_installed[i]) n++;
         else sfmp_trace("nettrace: %s not overridden (the runtime refused it)", kEntries[i].name);

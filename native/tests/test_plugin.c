@@ -23,6 +23,8 @@ extern char netsock_test_node[256], netsock_test_service[32];
 int sdkcrypto_count(void);
 const char *sdkcrypto_name(int i);
 SarGuestFn sdkcrypto_fn(int i);
+int chat_count(void);
+const char *chat_name(int i);
 
 // ---- the fake runtime ----------------------------------------------------------------------------------------------
 enum { MAX_OV = 256 };
@@ -197,6 +199,7 @@ static void test_trace_mode(void) {
     const char *msg = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, &msg) == 0);
     CHECK(g_nov == nettrace_entry_count() + sdkcrypto_count());   // the trace, and the SDK's crypto (always the mod's)
+    CHECK(find("_ZN2nn4chat14GetChattingUidEv") == NULL && !chat_claims("_ZN2nn4chat10InitializeEv"));   // GameChat is answered in online mode only
     CHECK(find("_ZN2nn6socket5CloseEi") == NULL);   // trace without net=1: the sockets stay the runtime's (offline)
     // a traced call passes through unchanged
     SarGuestFn f = find("nnsocketGetAddrInfo");
@@ -582,6 +585,94 @@ static void test_sockets(void) {
     g_original = NULL;
 }
 
+// GameChat (chat.c), in online mode: the session is the mod's, the player in no chat until a room is set
+static void test_chat(void) {
+    for (int i = 0; i < chat_count(); i++) CHECK(find(chat_name(i)) != NULL && chat_claims(chat_name(i)));
+    CHECK(!chat_claims("_ZN2nn4chat25StartLocalCameraStreamingEv"));   // the camera stays the runtime's
+    SarGuestFn init = find("_ZN2nn4chat10InitializeEv"), uid = find("_ZN2nn4chat14GetChattingUidEv");
+    SarGuestFn room = find("_ZN2nn4chat11GetRoomInfoEPNS0_8RoomInfoE"), start = find("_ZN2nn4chat13ShowChatStartERKNS_7account3UidE");
+    SarGuestFn levels = find("_ZN2nn4chat22GetRealtimeAudioLevelsEPNS0_10AudioLevelEiPKNS_7account23NetworkServiceAccountIdEi");
+    SarGuestFn setk = find("_ZN2nn4chat13SetSharingKeyERKNS0_10SharingKeyE"), clrk = find("_ZN2nn4chat15ClearSharingKeyEv");
+    CHECK(init && uid && room && start && levels && setk && clrk);
+    if (!(init && uid && room && start && levels && setk && clrk)) return;
+    SarCpu c;
+    memset(&c, 0xee, sizeof c);
+    init(&c);
+    CHECK(c.x[0] == 0);
+    // in no chat: a Uid of zeroes in both registers, and a room that fails and leaves zeroes, not the caller's stack
+    memset(&c, 0xee, sizeof c);
+    uid(&c);
+    CHECK(c.x[0] == 0 && c.x[1] == 0);
+    uint8_t info[CHAT_ROOM_SIZE + 8], zero[CHAT_ROOM_SIZE] = {0};
+    memset(info, 0xaa, sizeof info);
+    memset(&c, 0, sizeof c);
+    c.x[0] = P(info);
+    room(&c);
+    CHECK((uint32_t)c.x[0] != 0 && !memcmp(info, zero, CHAT_ROOM_SIZE) && info[CHAT_ROOM_SIZE] == 0xaa);
+    memset(&c, 0, sizeof c);
+    room(&c);   // a null pointer is survived
+    CHECK((uint32_t)c.x[0] != 0);
+    // the system's chat screen: closed by the player (nn::chat::ResultCancelledByUi)
+    memset(&c, 0, sizeof c);
+    start(&c);
+    CHECK((c.x[0] & 0x3fffff) == 0x32e2);
+    // levels: silence, and only as many as asked
+    uint32_t lv[13];
+    memset(lv, 0xff, sizeof lv);
+    memset(&c, 0, sizeof c);
+    c.x[0] = P(lv); c.x[1] = 12; c.x[3] = 12;
+    levels(&c);
+    CHECK(lv[0] == 0 && lv[11] == 0 && lv[12] == 0xffffffffu);
+    // the sharing key: kept as the game gave it, at most 39 characters
+    char key[40] = "0a1b2c3d-session", got[64];
+    memset(&c, 0, sizeof c);
+    c.x[0] = P(key);
+    setk(&c);
+    CHECK(chat_sharing_key(got, sizeof got) == strlen(key) && !strcmp(got, key));
+    memset(key, 'k', sizeof key);   // no terminator
+    c.x[0] = P(key);
+    setk(&c);
+    CHECK(chat_sharing_key(got, sizeof got) == 39 && got[38] == 'k' && got[39] == 0);
+    CHECK(chat_sharing_key(got, 4) == 3 && got[3] == 0);
+    clrk(&c);
+    CHECK(chat_sharing_key(got, sizeof got) == 0 && got[0] == 0);
+
+    // the room's layout: the player at +0x28 / +0x30, the count at +0x38, members every 0x10 from +0x40, cameras first
+    ChatMember m[16] = {{0x1111, 0}, {0x2222, 1}, {0, 1}, {0x9999, 1}, {0x2222, 1}, {0x3333, 1}};
+    uint8_t r[CHAT_ROOM_SIZE];
+    CHECK(chat_room_encode(r, 0x9999, 1, m, 6) == 3);
+    uint64_t a;
+    int32_t n;
+    memcpy(&a, r + 0x28, 8); memcpy(&n, r + 0x38, 4);
+    CHECK(a == 0x9999 && r[0x30] == 1 && n == 3);
+    memcpy(&a, r + 0x40, 8); CHECK(a == 0x2222 && r[0x48] == 1);
+    memcpy(&a, r + 0x50, 8); CHECK(a == 0x3333 && r[0x58] == 1);
+    memcpy(&a, r + 0x60, 8); CHECK(a == 0x1111 && r[0x68] == 0);
+    for (int i = 0; i < 16; i++) m[i] = (ChatMember){0x100u + (unsigned)i, 0};
+    CHECK(chat_room_encode(r, 1, 0, m, 16) == CHAT_ROOM_MEMBERS);   // never past the structure
+    memcpy(&a, r + 0x40 + 10 * 0x10, 8);
+    CHECK(a == 0x10a && r[0x30] == 0);
+    CHECK(chat_room_encode(r, 1, 0, NULL, 3) == 0);
+
+    // in a chat: the Uid, and the room as set
+    unsigned char me[16];
+    for (int i = 0; i < 16; i++) me[i] = (unsigned char)(i + 1);
+    m[0] = (ChatMember){0x5555, 1};
+    chat_room_set(me, 0x4444, 0, m, 1);
+    memset(&c, 0, sizeof c);
+    uid(&c);
+    CHECK(!memcmp(&c.x[0], me, 8) && !memcmp(&c.x[1], me + 8, 8));
+    memset(info, 0xaa, sizeof info);
+    memset(&c, 0, sizeof c);
+    c.x[0] = P(info);
+    room(&c);
+    memcpy(&a, info + 0x28, 8); memcpy(&n, info + 0x38, 4);
+    CHECK(c.x[0] == 0 && a == 0x4444 && n == 1 && info[0x48] == 1 && info[CHAT_ROOM_SIZE] == 0xaa);
+    chat_room_set(NULL, 0, 0, NULL, 0);   // left: as at start
+    memset(&c, 0xee, sizeof c);
+    uid(&c);
+    CHECK(c.x[0] == 0 && c.x[1] == 0);
+}
 static void test_online_mode(void) {
     reset();
     char ca[600];
@@ -664,6 +755,7 @@ static void test_online_mode(void) {
     clk(&c);
     CHECK(c.x[0] == 0 && g_created == 1 && g_signalled == 1);
 
+    test_chat();
     // names online.c owns are not traced twice
     int dup = 0;
     for (int i = 0; i < g_nov; i++)
@@ -699,6 +791,7 @@ static void test_online_without_ca(void) {
     set("mode", "online");
     set("ca", "Z:/nowhere/none.pem");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(find("_ZN2nn4chat14GetChattingUidEv") == NULL && !chat_claims("_ZN2nn4chat10InitializeEv"));   // GameChat is answered in online mode only
     CHECK(find("_ZN2nn6socket5CloseEi") == NULL);        // stays offline: the sockets are not the mod's
     CHECK(find("nnsocketGetAddrInfo") != NULL);          // but traced
     CHECK(strstr(g_notice, "not set up") != NULL);

@@ -56,6 +56,7 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
         if (netsock_install() < 0 && api->notice) api->notice("StarFoxMP: no network (see mods/starfoxmp/starfoxmp.log)", 8);
         fiber_install();
     }
+    if (g_cfg.mode == SFMP_ONLINE) chat_install();   // GameChat: there, and the player in no chat (chat.c)
     nettrace_install();
     api->on_game_loaded(on_loaded, NULL);
     if (HAS(on_exit)) api->on_exit(on_exit_cb, NULL);
