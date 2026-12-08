@@ -63,19 +63,64 @@ static int load_ca(const char *path) {
 }
 
 // ---- the account -------------------------------------------------------------------------------------------------
-// FNV-1a 64 of "starfoxmp-user/<lowercase name>": stable per name, never 0. The name is the gamertag when the account
-// has one, else the display name. The lobby derives the same id from the seat ticket's name, which is the gamertag
-// (MKWMP rust/lobby social.rs starfox_account_id): the game's host asks the lobby for each peer's id once it reached
-// the peer (UserService/QueryUserExternalIds), and the answer has to be the id the peer's own game goes by.
+// The first 8 bytes of the player's lobby user id, top bit cleared, never 0. The lobby's user id is
+// uuid5(URL, "mkwmp-user/<lowercase name>") (MKWMP rust/lobby users.rs ticket_user_id), and the name is the gamertag
+// when the account has one, else the display name. So an account id can be read from a user id alone, which the
+// party roster needs (party_frame below), and the lobby answers the same number for a peer
+// (UserService/QueryUserExternalIds, social.rs starfox_account_id).
+static void sha1(const uint8_t *msg, size_t len, uint8_t out[20]) {
+    uint32_t h[5] = {0x67452301u, 0xefcdab89u, 0x98badcfeu, 0x10325476u, 0xc3d2e1f0u};
+    uint8_t blk[64];
+    size_t total = ((len + 8) / 64 + 1) * 64;
+    for (size_t off = 0; off < total; off += 64) {
+        for (size_t i = 0; i < 64; i++) {
+            size_t at = off + i;
+            blk[i] = at < len ? msg[at] : at == len ? 0x80 : at >= total - 8 ? (uint8_t)((uint64_t)len * 8 >> (8 * (total - 1 - at))) : 0;
+        }
+        uint32_t w[80], a = h[0], b = h[1], c = h[2], d = h[3], e = h[4];
+        for (int i = 0; i < 16; i++)
+            w[i] = (uint32_t)blk[4 * i] << 24 | (uint32_t)blk[4 * i + 1] << 16 | (uint32_t)blk[4 * i + 2] << 8 | blk[4 * i + 3];
+        for (int i = 16; i < 80; i++) { uint32_t x = w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]; w[i] = x << 1 | x >> 31; }
+        for (int i = 0; i < 80; i++) {
+            uint32_t f = i < 20 ? (b & c) | (~b & d) : i < 40 ? b ^ c ^ d : i < 60 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
+            uint32_t k = i < 20 ? 0x5a827999u : i < 40 ? 0x6ed9eba1u : i < 60 ? 0x8f1bbcdcu : 0xca62c1d6u;
+            uint32_t t = (a << 5 | a >> 27) + f + e + k + w[i];
+            e = d; d = c; c = b << 30 | b >> 2; b = a; a = t;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+    }
+    for (int i = 0; i < 20; i++) out[i] = (uint8_t)(h[i / 4] >> (24 - 8 * (i % 4)));
+}
 static uint64_t account_id(void) {
     char tag[64];
     const char *name = seat_gamertag(tag, sizeof tag) ? tag : g_cfg.name[0] ? g_cfg.name : "player";
-    uint64_t h = 0xcbf29ce484222325ull;
-    const char *prefix = "starfoxmp-user/";
-    for (const char *p = prefix; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
-    for (const char *p = name; *p; p++)
-        h = (h ^ (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)) * 0x100000001b3ull;
-    return h ? h : 1;
+    static const uint8_t kUrlNamespace[16] = {0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8};
+    uint8_t msg[16 + 11 + 128], digest[20];
+    size_t n = 0;
+    memcpy(msg, kUrlNamespace, 16); n = 16;
+    memcpy(msg + n, "mkwmp-user/", 11); n += 11;
+    for (const char *p = name; *p && n < sizeof msg; p++) msg[n++] = (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p);
+    sha1(msg, n, digest);
+    digest[6] = (uint8_t)((digest[6] & 0x0f) | 0x50);   // the UUID's version 5, as in the id's text
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++) v = v << 8 | digest[i];
+    v &= 0x7fffffffffffffffull;
+    return v ? v : 1;
+}
+// The account id of the player a lobby user id names ("hhhhhhhh-hhhh-hhhh-..."), 0 when the text is no such id or is
+// a development user's (00000000-0000-4000-8000-0000000000NN: the same 8 bytes for all of them).
+static uint64_t account_of_user_id(const char *id) {
+    uint64_t v = 0;
+    for (int i = 0; i < 18; i++) {
+        char ch = id[i];
+        if (i == 8 || i == 13) { if (ch != '-') return 0; continue; }
+        int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+        if (d < 0) return 0;
+        v = v << 4 | (uint64_t)d;
+    }
+    if (v >> 16 == 0) return 0;
+    v &= 0x7fffffffffffffffull;
+    return v ? v : 1;
 }
 // Without a ticket (development against a local lobby with require_ticket off): MKWMP's two local tokens, which its
 // lobby signs in as local users 1 and 2 (rust/lobby/src/users.rs SECOND_LOCAL_TOKEN), one per instance.
@@ -438,9 +483,14 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
                       guest_ok(lobby0) ? (int)rd32(lobby0 + 0xa8) : -99, rd32(p + 0x18318),
                       (unsigned long long)rd64(p + 0x18320), rd32(p + 0x198c8));
         uint32_t n = rd32(p + 0x198c8);
-        for (uint32_t i = 0; i < n && i < 8 && o < (int)sizeof line - 60; i++)
-            o += snprintf(line + o, sizeof line - o, " [%#llx seq %d]", (unsigned long long)rd64(p + 0x198d0 + 0x60ull * i + 0x30),
-                          (int)rd32(p + 0x198d0 + 0x60ull * i + 0x5c));
+        for (uint32_t i = 0; i < n && i < 8 && o < (int)sizeof line - 90; i++) {   // id, in the lobby, account, seq, invited
+            uint64_t e = p + 0x198d0 + 0x60ull * i;
+            char id[9];
+            for (int k = 0; k < 8; k++) { uint8_t ch = rd8(e + 0x10 + k); id[k] = ch >= 0x20 && ch < 0x7f ? (char)ch : ch ? '?' : '\0'; }
+            id[8] = '\0';
+            o += snprintf(line + o, sizeof line - o, " [%s in %d %#llx seq %d inv %u]", id, (rd64(e) | rd64(e + 8)) != 0,
+                          (unsigned long long)rd64(e + 0x30), (int)rd32(e + 0x5c), rd8(e + 0x58));
+        }
     }
     // What an invited player waits for (net_manager's join_ready_server): the matchmaking lobby (slot 1), and in it
     // the host's address (platform+0x19ee8, set once the peer-to-peer link to the host is up) and the server key.
@@ -486,6 +536,106 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
     if (strcmp(line, last)) { snprintf(last, sizeof last, "%s", line); sfmp_log("%s", line); }
 }
 
+// ---- the party (game 2.0.0 offsets) --------------------------------------------------------------------------------
+// The party roster, the menu's player count (START PRIVATE GAME needs 2) and the scripts' get_party_role all read
+// net.get_lobby_members (FUN_710f56fb40, the platform's table): the player, then each entry of the party table
+// (platform+0x198d0, 0x60 bytes each, count at +0x198c8) that is in the lobby (+0x00, its session GUID) AND has an
+// account id (+0x30). The game only learns that id after the peer-to-peer link to the member is up
+// (_resolve_nsa_id_start_task, queued by _nat_traversal_completed), which takes the party's matchmaking lobby (slot
+// 1). Here the id is in the member's user id (+0x10, see account_id), so the mod writes it as soon as the member is
+// in the lobby, and raises net_lobby_changed (bit 0x100 of the platform's events, +0x19fa0) for the menu.
+//
+// The party's matchmaking lobby: an invited player's script (net_manager.vscript handle_invite) joins the party, then
+// waits 10 s for the leader's col/matchmaking_lobby_guid, and leaves the party without it. The leader's game writes
+// that document when it creates a lobby in slot 1. The game's own scripts make both lobbies when a player arrives
+// (multiplayer_lobby.vscript on net_player_joining_no_lobby: net.create_lobby(0, ..) then net.create_lobby(1, 8, 1,
+// "mm_config_eight_player_party")), but with the netgameflow the party lobby exists from sign-in on, that event never
+// comes, and the leader stays with slot 0 only. The mod makes the same call when the leader's first member arrives
+// and slot 1 is empty (the platform's table +0x2a8). SFMP_PARTY_MM=0 turns that off.
+#define PARTY_MM_CONFIG_ADDR 0x711002b0c0ull   // "mm_config_eight_player_party" in main
+#define GET_MEMBERS_ADDR 0x710f56fb40ull
+static void wr64(uint64_t a, uint64_t v) { if (guest_ok(a)) memcpy((void *)(uintptr_t)a, &v, 8); }
+static void guest_str(uint64_t a, char *out, size_t cap) {
+    size_t i = 0;
+    for (; i + 1 < cap; i++) { uint8_t ch = rd8(a + i); if (!ch) break; out[i] = ch >= 0x20 && ch < 0x7f ? (char)ch : '?'; }
+    out[i] = '\0';
+}
+static void party_frame(SarCpu *c, uint64_t frame, void *user) {
+    (void)frame; (void)user;
+    uint64_t p = atomic_load(&g_platform);
+    if (!p || !rd32(p + 0x28)) return;   // signed in
+    static int said_self;
+    if (!said_self && rd8(p + 0x18330)) {
+        char me[32];
+        guest_str(p + 0x18330, me, 29);
+        uint64_t from_id = account_of_user_id(me);
+        said_self = 1;
+        sfmp_log("online: my lobby user id %s gives account %#llx, the game has %#llx (%s)", me, (unsigned long long)from_id,
+                 (unsigned long long)rd64(p + 0x18328),
+                 from_id == rd64(p + 0x18328) ? "the same: party members get their account from their id"
+                                              : "NOT the same: no gamertag, or a lobby with other user ids");
+    }
+    uint32_t n = rd32(p + 0x198c8);
+    if (n > 16) n = 16;
+    int in_lobby = 0, filled = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t e = p + 0x198d0 + 0x60ull * i;
+        if (!(rd64(e) | rd64(e + 8))) continue;
+        in_lobby++;
+        if (rd64(e + 0x30)) continue;
+        char id[32], again[32];
+        guest_str(e + 0x10, id, 29);
+        uint64_t nsa = account_of_user_id(id);
+        if (!nsa) {
+            static char refused[32];
+            if (strcmp(refused, id)) {
+                snprintf(refused, sizeof refused, "%s", id);
+                sfmp_log("online: party member %s has no account id in its user id: the roster will not show it", id);
+            }
+            continue;
+        }
+        wr64(e + 0x30, nsa);
+        guest_str(e + 0x10, again, 29);   // the table moved meanwhile (a member left): not this entry's id
+        if (strcmp(id, again)) { if (rd64(e + 0x30) == nsa) wr64(e + 0x30, 0); continue; }
+        filled++;
+        sfmp_log("online: party member %s (entry %u, seq %d) given its account id %#llx: it counts in the roster now", id, i,
+                 (int)rd32(e + 0x5c), (unsigned long long)nsa);
+    }
+    if (filled && guest_ok(p + 0x19fa0))
+        atomic_fetch_or((_Atomic uint32_t *)(uintptr_t)(p + 0x19fa0), 0x100u);   // net_lobby_changed
+    // The leader's matchmaking lobby, once per arrival of a first member.
+    static int had_members, mm_off = -1;
+    if (mm_off < 0) { const char *e = getenv("SFMP_PARTY_MM"); mm_off = e && !strcmp(e, "0"); }
+    int arrived = in_lobby && !had_members;
+    had_members = in_lobby != 0;
+    if (!arrived) return;
+    uint64_t lobby0 = rd64(p + 0x19628), lobby1 = rd64(p + 0x19638);
+    int leader = guest_ok(lobby0) && rd32(lobby0 + 0xa8) == rd32(p + 0x1971c);
+    uint64_t create = rd64(rd64(0x71130d30e0ull + 8ull * rd32(p)) + 0x2a8);
+    char cfg[40];
+    guest_str(PARTY_MM_CONFIG_ADDR, cfg, sizeof cfg);
+    int can = leader && !lobby1 && !mm_off && guest_ok(create) && !strcmp(cfg, "mm_config_eight_player_party") && g_api->call;
+    sfmp_log("online: a first party member arrived (leader %d, slot 1 %#llx, create %#llx%s): %s", leader,
+             (unsigned long long)lobby1, (unsigned long long)create, mm_off ? ", SFMP_PARTY_MM=0" : "",
+             can ? "creating the party's matchmaking lobby (slot 1, mm_config_eight_player_party)"
+                 : "no matchmaking lobby made by the mod");
+    if (can) {
+        uint64_t r = g_api->call(c, create, 6, p, (uint64_t)1, (uint64_t)8, (uint64_t)1, PARTY_MM_CONFIG_ADDR, (uint64_t)0);
+        sfmp_log("online: the game's lobby creation for slot 1 answered %#llx", (unsigned long long)r);
+    }
+}
+// Debug mode: what net.get_lobby_members answers (its count, the player included), when it changes.
+static void ov_get_members(SarCpu *c) {
+    uint64_t slot = arg_x(c, 1);
+    uint64_t r = g_api->call_original(c);
+    static long long last = -1;
+    long long now = (long long)(slot << 8 | (r & 0xff));
+    if (now != last) {
+        last = now;
+        sfmp_log("online: net.get_lobby_members(slot %llu) answers %d", (unsigned long long)slot, (int)(uint32_t)r);
+    }
+    ret_x(c, r);
+}
 // The game's cvar read (game 2.0.0: FUN_710f6ac800(store, name, hash, type, 0, out*), a build-time hook): the party
 // lobby is made by the "work-in-progress vnetgameflow", which the game builds only when the bool cvar
 // net.use_netgameflow is true at its online init. It defaults to false; Nintendo's servers presumably turn it on
@@ -686,9 +836,12 @@ int online_install(void) {
         int ok = g_api->override_address(FLOW_IN_RESULTS_ADDR, ov_flow_in_results);
         sfmp_log("online: the netgameflow's match-over callback %s", ok ? "overridden" : "not overridden");
     }
+    if (g_api->on_guest_frame) g_api->on_guest_frame(party_frame, NULL);
     if (g_cfg.verbose) {
         online_hook_game_log();
         if (g_api->on_guest_frame) g_api->on_guest_frame(state_frame, NULL);
+        if (g_api->override_address)
+            sfmp_log("online: net.get_lobby_members %s (debug mode)", g_api->override_address(GET_MEMBERS_ADDR, ov_get_members) ? "traced" : "not traced");
     }
     sfmp_log("online: %d of %d overrides, lobby %s:%u, CA %u bytes, account %#llx", n, N_REGS, g_cfg.server,
              (unsigned)g_cfg.port, (unsigned)g_ca_len, (unsigned long long)account_id());
