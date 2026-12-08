@@ -139,6 +139,11 @@ MOD_TEXT = re.compile(r'\bK(?:_EN)?\(\s*(%s)\s*,\s*((?:%s\s*)+)\)' % (C_STRING, 
 CORE_TEXT = re.compile(r'\bTR\(\s*(%s)\s*,\s*((?:(?:%s|NPLN_[A-Z_]+)\s*)+)\)' % (C_STRING, C_STRING))
 HOLE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 CONVERSION = re.compile(r"%(?:%|[-+ #0-9.hlzjt]*[A-Za-z])")
+# Arabic Presentation Forms-A and -B (letters in a joined form, the lam-alef ligatures), and the private use areas
+PRESENTATION = re.compile("[ﭐ-﷿ﹰ-﻿]")
+PRIVATE_USE = re.compile("[-\U000F0000-\U000FFFFD\U00100000-\U0010FFFD]")
+# the catalogs that are in a script of their own: its name, a letter of it
+SCRIPTS = {"ar": ("Arabic", re.compile("[ء-يٮ-ۓ]")), "hi": ("Devanagari", re.compile("[ऄ-हक़-ॡ]"))}
 CORE_NAMES = {"NPLN_PRODUCT_NAME": MOD_NAME, "NPLN_PRODUCT_ID": MOD_ID, "NPLN_RUNTIME_NAME": RUNTIME_NAME}
 
 
@@ -254,11 +259,19 @@ def check_catalogs():
                               f"{' '.join(CONVERSION.findall(en[key])) or 'none'}")
             if key not in core and "\n" in text:
                 faults.append(f"{lang}.json: {key} has a line break")
-            # the runtime shapes no text: Arabic is stored joined (Presentation Forms-B), Hindi as the font's syllables
-            if re.search("[\u0621-\u064a\u0671-\u06d3]", text):
-                faults.append(f"{lang}.json: {key} has Arabic letters that are not joined (Arabic Presentation Forms)")
-            if re.search("[\u0900-\u097f]", text):
-                faults.append(f"{lang}.json: {key} has Devanagari letters, which the runtime cannot join")
+            # plain Unicode in the order it is read: what draws the text joins and orders the letters, so a catalog
+            # has no letter in a joined form and no character of one font's own
+            if PRESENTATION.search(text):
+                faults.append(f"{lang}.json: {key} has Arabic Presentation Forms: write the plain letters (U+0600-06FF), in reading order")
+            if PRIVATE_USE.search(text):
+                faults.append(f"{lang}.json: {key} has private use characters: write plain Unicode")
+        # an Arabic or Hindi catalog is in its script: a text in Latin letters only is a name, an address, or a mistake
+        if lang in SCRIPTS:
+            said = [key for key, text in catalog.items() if text]
+            latin = [key for key in said if not SCRIPTS[lang][1].search(catalog[key])]
+            if len(latin) * 10 > len(said):
+                faults.append(f"{lang}.json: {len(latin)} of {len(said)} texts have no {SCRIPTS[lang][0]} letter "
+                              f"({' '.join(latin[:5])}...)")
     if faults:
         sys.exit("\n".join(faults))
     return languages
