@@ -21,7 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SERVERS_DEFAULT_BEHOLDER "https://beholder.anarqz.dev"
+#define SERVERS_DEFAULT_BEHOLDER ""   // none: StarFoxMP never defaults to MKWMP's services; the player (or the release) sets `beholder`
 
 enum {
     SERVERS_MAX_LIST = 500,       // the beholder's bound

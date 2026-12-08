@@ -187,7 +187,7 @@ static void online_servers(const SarUiBuilder *b) {
     if (!v->beholder_ok)
         b->text(b, SAR_UI_TONE_WARN, "The directory's address may not be asked (https, or http on this PC or a private network).");
     else
-        textf(b, SAR_UI_TONE_DIM, "Directory: %s", v->beholder[0] ? v->beholder : SERVERS_DEFAULT_BEHOLDER " (the default)");
+        textf(b, SAR_UI_TONE_DIM, "Directory: %s", v->beholder[0] ? v->beholder : "none set (type one below)");
     if (b->button(b, "servers.refresh", "Refresh the list", SAR_UI_BUTTON_NORMAL)) {
         g_servers_note.text[0] = 0;
         if (!servers_refresh()) note(&g_servers_note, SAR_UI_TONE_WARN, "The list cannot be read now (the mod's worker does not run).");
@@ -243,7 +243,7 @@ static void online_servers(const SarUiBuilder *b) {
     default:
         break;
     }
-    if (b->row_text(b, "servers.dir", "Directory", SERVERS_DEFAULT_BEHOLDER, g_dir, sizeof g_dir, 0)) {
+    if (b->row_text(b, "servers.dir", "Directory", "https://...", g_dir, sizeof g_dir, 0)) {
         if (servers_set_beholder(g_dir) != SERVERS_OK)
             note(&g_servers_note, SAR_UI_TONE_WARN, "That directory may not be asked (https, or http on this PC or a private network).");
         else if (g_dir[0])
