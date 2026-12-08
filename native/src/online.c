@@ -1,15 +1,14 @@
 // Online mode: the game's own NPLN client, sent to a StarFoxMP lobby instead of the console maker's servers.
 //
 // Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P; see
-// docs/RE-STARFOX-2.0.0.md), so this is MKWMP's npln.c recipe, much smaller: SpaceAnimalsRecomp recompiles the SDK and
-// runs its sockets on the host (net_enable), so StarFoxMP does no socket I/O of its own. It only
-//   - turns the runtime's network on (SAR_NET_OUTBOUND | SAR_NET_NIFM_UP),
+// docs/RE-STARFOX-2.0.0.md), so this is MKWMP's npln.c recipe. The sockets themselves are netsock.c's (the runtime has
+// no network); this file
 //   - answers the network service account: available, an id derived from the player's name, and the lobby ticket as
 //     the id token (the NPLN sign-in's credential, which the lobby verifies as MKWMP's does),
 //   - answers the network clock task and the environment ("lp1"),
 //   - hands the game's OpenSSL the lobby's CA as the only trusted root (nn::ssl::BuiltInManager),
-//   - sends every NPLN name the game looks up to the lobby, and refuses the console maker's and the studio's other
-//     names (hostmap.c),
+//   - says where the NPLN names go: the lobby (netsock.c resolves; hostmap.c refuses the console maker's and the
+//     studio's other names),
 //   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
 #include "sfmp.h"
 
@@ -196,9 +195,8 @@ static void ov_ssl_certificates(SarCpu *c) {
 }
 
 // ---- names -------------------------------------------------------------------------------------------------------
-// getaddrinfo(node, service, hints, res): the lobby's name for NPLN names, a failure for the console maker's other
-// names, the rest as asked. The SDK then resolves and connects through the runtime's real sockets. The port is the
-// game's own (443) for NPLN: the lobby listens on g_cfg.port, so the service is rewritten too.
+// The lobby the game's NPLN names go to. The sockets and the resolver are netsock.c's: it asks here where an NPLN name
+// goes, and gets the lobby's host and its port (the game asks for 443; the lobby listens on g_cfg.port).
 static char g_port_str[8];
 static atomic_int g_lobby_fixed;   // the game looked an NPLN name up: the lobby stays what it got
 
@@ -211,240 +209,12 @@ int online_set_lobby(const char *host, uint16_t port) {
     }
     return 1;
 }
-
-// The runtime's resolver gives IPv4 answers in host byte order (127.0.0.1:8905 came back as 1.0.0.127:51490). For the
-// lobby the mod knows the right answer, so it writes it, in network order, into every IPv4 result. The guest's
-// addrinfo (FreeBSD layout, 64-bit): flags 0, family 4, socktype 8, protocol 0xc, addrlen 0x10, canonname 0x18,
-// addr 0x20, next 0x28; its sockaddr_in: len 0, family 1, port 2 (big-endian), address 4 (big-endian).
-// The runtime's socket gaps the mod fills (SpaceAnimalsRecomp before net-fixes): SFMP_NET_FIXES=0 turns them off to
-// test a runtime that has them fixed.
-static int g_net_fixes = 1;
-static void fix_lobby_addrs(uint64_t ai) {
-    if (!g_net_fixes) return;
-    unsigned a, b, c3, d;
-    if (sscanf(g_cfg.server, "%u.%u.%u.%u", &a, &b, &c3, &d) != 4 || (a | b | c3 | d) > 255) return;   // a name: left as is
-    for (int n = 0; ai && n < 16; n++) {
-        const unsigned char *p = (const unsigned char *)(uintptr_t)ai;
-        int32_t family;
-        uint64_t sa, next;
-        memcpy(&family, p + 4, 4);
-        memcpy(&sa, p + 0x20, 8);
-        memcpy(&next, p + 0x28, 8);
-        if (family == 2 && sa) {
-            unsigned char *s = (unsigned char *)(uintptr_t)sa;
-            s[2] = (unsigned char)(g_cfg.port >> 8); s[3] = (unsigned char)g_cfg.port;
-            s[4] = (unsigned char)a; s[5] = (unsigned char)b; s[6] = (unsigned char)c3; s[7] = (unsigned char)d;
-        }
-        ai = next;
-    }
-}
-
-static void getaddrinfo_common(SarCpu *c, const char *label) {
-    const char *node = arg_p(c, 0);
-    HostKind kind = hostmap_classify(node);
-    char shown[128];
-    snprintf(shown, sizeof shown, "%s", node ? node : "(null)");
-    if (kind == HOST_VENDOR) {
-        sfmp_log("online: %s \"%s\" refused (not a StarFoxMP server)", label, shown);
-        ret_x(c, (uint64_t)8);   // EAI_NONAME, the BSD value the SDK uses
-        return;
-    }
-    if (kind == HOST_NPLN) {
-        atomic_store(&g_lobby_fixed, 1);
-        // The strings must be in guest memory: the SDK hands them to the runtime's resolver service, which copies
-        // from the guest's address space only (strings in this library arrive empty: "getaddrinfo(, ) failed").
-        // They go on the guest thread's own stack, in a block below sp that the call keeps for the duration.
-        uint64_t old_sp = c->sp;
-        uint64_t block = (old_sp - 512) & ~(uint64_t)15;
-        char *node_g = (char *)(uintptr_t)block, *serv_g = node_g + 256;
-        snprintf(node_g, 256, "%s", g_cfg.server);
-        snprintf(serv_g, 16, "%s", g_port_str);
-        c->sp = block;
-        c->x[0] = block;
-        c->x[1] = block + 256;
-        sfmp_trace("online: %s \"%s\" -> %s:%s", label, shown, g_cfg.server, g_port_str);
-        uint64_t res_out = arg_x(c, 3);   // struct addrinfo **res (read first: the call gives x0 back)
-        uint64_t r = g_api->call_original(c);
-        c->sp = old_sp;
-        if (r == 0 && res_out) fix_lobby_addrs(*(uint64_t *)(uintptr_t)res_out);
-        ret_x(c, r);
-        return;
-    }
-    ret_x(c, g_api->call_original(c));
-}
-// Sockets: the game's gRPC opens IPv6 sockets (AF_INET6 = 28 on the console) and connects to IPv4 addresses mapped into
-// IPv6. The runtime's real network is IPv4 only (an IPv6 socket stays inside the game), so the lobby never sees the
-// connection. gRPC probes IPv6 first and falls back to IPv4 when that socket cannot be made: refuse IPv6 sockets.
-enum { NN_AF_INET6 = 28 };
-static void ov_socket(SarCpu *c) {
-    if ((int)arg_x(c, 0) == NN_AF_INET6) {
-        static int said;
-        if (!said++) sfmp_log("online: IPv6 sockets refused (the runtime's network is IPv4): gRPC uses IPv4");
-        ret_x(c, (uint64_t)(int64_t)-1);
-        return;
-    }
-    ret_x(c, g_api->call_original(c));
-}
-// Socket options: gRPC sets TCP_NODELAY and reads it back to check (grpc_set_socket_low_latency). The runtime makes
-// the host socket only at connect, so the read-back does not return what was set, and gRPC drops the socket before it
-// connects. The mod remembers int options per socket and answers the read-back with them.
-enum { OPT_SLOTS = 64 };
-static struct { int fd, level, opt, val, used; } g_opts[OPT_SLOTS];
-static atomic_flag g_opts_lock = ATOMIC_FLAG_INIT;
-static void opts_lock(void) { while (atomic_flag_test_and_set(&g_opts_lock)) {} }
-static void opts_unlock(void) { atomic_flag_clear(&g_opts_lock); }
-
-// nnsocketSetSockOpt(fd, level, option, const void *value, socklen_t len)
-static void ov_setsockopt(SarCpu *c) {
-    // the arguments are read first: the call gives x0 back as its result
-    int fd = (int)arg_x(c, 0), level = (int)arg_x(c, 1), opt = (int)arg_x(c, 2), free_slot = -1;
-    const int *v = (const int *)arg_p(c, 3);
-    uint64_t vlen = arg_x(c, 4);
-    uint64_t r = g_api->call_original(c);
-    if ((int64_t)r == 0 && v && vlen >= sizeof(int)) {
-        opts_lock();
-        int i;
-        for (i = 0; i < OPT_SLOTS; i++) {
-            if (g_opts[i].used && g_opts[i].fd == fd && g_opts[i].level == level && g_opts[i].opt == opt) break;
-            if (!g_opts[i].used && free_slot < 0) free_slot = i;
-        }
-        if (i == OPT_SLOTS) i = free_slot >= 0 ? free_slot : (fd & (OPT_SLOTS - 1));
-        g_opts[i].fd = fd; g_opts[i].level = level; g_opts[i].opt = opt; g_opts[i].val = *v; g_opts[i].used = 1;
-        opts_unlock();
-    }
-    ret_x(c, r);
-}
-// nnsocketGetSockOpt(fd, level, option, void *value, socklen_t *len)
-static void ov_getsockopt(SarCpu *c) {
-    int fd = (int)arg_x(c, 0), level = (int)arg_x(c, 1), opt = (int)arg_x(c, 2);
-    int *v = (int *)arg_p(c, 3);
-    uint32_t *len = (uint32_t *)arg_p(c, 4);
-    uint64_t r = g_api->call_original(c);
-    if (v && len && *len >= sizeof(int)) {
-        opts_lock();
-        for (int i = 0; i < OPT_SLOTS; i++)
-            if (g_opts[i].used && g_opts[i].fd == fd && g_opts[i].level == level && g_opts[i].opt == opt) {
-                *v = g_opts[i].val;
-                *len = sizeof(int);
-                r = 0;
-                break;
-            }
-        opts_unlock();
-    }
-    ret_x(c, r);
-}
-// a closed socket's options go with it (its number is given out again)
-static void ov_close(SarCpu *c) {
-    int fd = (int)arg_x(c, 0);
-    opts_lock();
-    for (int i = 0; i < OPT_SLOTS; i++) if (g_opts[i].used && g_opts[i].fd == fd) g_opts[i].used = 0;
-    opts_unlock();
-    ret_x(c, g_api->call_original(c));
-}
-// sendmsg / recvmsg: gRPC writes with sendmsg and reads with recvmsg; the runtime does not carry them (bsd command 30
-// went unanswered, then gRPC shut the socket). The mod does them with the SDK's send and recv, which it does carry.
-// The guest's msghdr (FreeBSD, 64-bit): name 0, namelen 8, iov 0x10, iovlen 0x18 (int), control 0x20,
-// controllen 0x28, flags 0x2c; an iovec is {base, len}.
-static uint64_t g_send_fn, g_recv_fn, g_errno_fn, g_errno_loc_fn;
-// A failed send or recv: the socket errno goes to the C library's errno too, as the SDK's own SendMsg/RecvMsg do
-// (gRPC reads errno through __errno_location; a stale one there made it close the socket at EAGAIN).
-static int pass_errno(SarCpu *c) {
-    int err = g_errno_fn ? (int)g_api->call(c, g_errno_fn, 0) : 0;
-    uint64_t loc = g_errno_loc_fn ? g_api->call(c, g_errno_loc_fn, 0) : 0;
-    if (loc && err) {
-        int libc = err;   // the socket layer numbers errors as BSD does; the C library as Linux does (EAGAIN 35 -> 11)
-        switch (err) {
-        case 35: libc = 11; break;    // EAGAIN / EWOULDBLOCK
-        case 36: libc = 115; break;   // EINPROGRESS
-        case 37: libc = 114; break;   // EALREADY
-        case 54: libc = 104; break;   // ECONNRESET
-        case 57: libc = 107; break;   // ENOTCONN
-        case 60: libc = 110; break;   // ETIMEDOUT
-        case 61: libc = 111; break;   // ECONNREFUSED
-        case 32: libc = 32; break;    // EPIPE
-        }
-        static int said;
-        if (!said++) sfmp_log("online: errno %d (socket) -> %d (C library), was %d", err, libc, *(int *)(uintptr_t)loc);
-        *(int *)(uintptr_t)loc = libc;
-    }
-    return err;
-}
-static int msg_iov(uint64_t msg, uint64_t *iov) {
-    const unsigned char *m = (const unsigned char *)(uintptr_t)msg;
-    int32_t n;
-    memcpy(iov, m + 0x10, 8);
-    memcpy(&n, m + 0x18, 4);
-    return *iov ? n : 0;
-}
-// nnsocketSendMsg(fd, const msghdr *msg, flags): each piece in turn; a short or failed write ends it
-static void ov_sendmsg(SarCpu *c) {
-    uint64_t fd = arg_x(c, 0), msg = arg_x(c, 1), flags = arg_x(c, 2), iov;
-    if (!g_send_fn || !msg) { ret_x(c, g_api->call_original(c)); return; }
-    int n = msg_iov(msg, &iov);
-    int64_t total = 0;
-    for (int i = 0; i < n; i++) {
-        uint64_t base, len;
-        memcpy(&base, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i), 8);
-        memcpy(&len, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i + 8), 8);
-        if (!len) continue;
-        int64_t r = (int64_t)g_api->call(c, g_send_fn, 4, fd, base, len, flags);
-        const unsigned char *b = (const unsigned char *)(uintptr_t)base;
-        sfmp_trace("online: sendmsg fd %d piece %d/%d: %llu bytes [%02x %02x %02x %02x %02x %02x] -> %lld", (int)fd, i, n,
-                   (unsigned long long)len, b[0], len > 1 ? b[1] : 0, len > 2 ? b[2] : 0, len > 3 ? b[3] : 0,
-                   len > 4 ? b[4] : 0, len > 5 ? b[5] : 0, (long long)r);
-        if (r < 0) { if (!total) { total = r; pass_errno(c); } break; }
-        total += r;
-        if ((uint64_t)r < len) break;
-    }
-    ret_x(c, (uint64_t)total);
-}
-// nnsocketRecvMsg(fd, msghdr *msg, flags): into the first piece with room (a short read, as a stream socket may give)
-static void ov_recvmsg(SarCpu *c) {
-    uint64_t fd = arg_x(c, 0), msg = arg_x(c, 1), flags = arg_x(c, 2), iov;
-    if (!g_recv_fn || !msg) { ret_x(c, g_api->call_original(c)); return; }
-    int n = msg_iov(msg, &iov);
-    for (int i = 0; i < n; i++) {
-        uint64_t base, len;
-        memcpy(&base, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i), 8);
-        memcpy(&len, (const void *)(uintptr_t)(iov + 16 * (uint64_t)i + 8), 8);
-        if (!len) continue;
-        // gRPC's sockets are non-blocking (fcntl O_NONBLOCK), but the runtime makes the host socket at connect and
-        // loses that: a read with nothing waiting blocked until the server gave up. MSG_DONTWAIT (0x80) keeps it
-        // non-blocking: nothing waiting gives EAGAIN, and gRPC polls.
-        int64_t r = (int64_t)g_api->call(c, g_recv_fn, 4, fd, base, len, flags | 0x80);
-        int err = r < 0 ? pass_errno(c) : 0;
-        sfmp_trace("online: recvmsg fd %d piece %d/%d: room %llu flags %#llx -> %lld (errno %d)", (int)fd, i, n,
-                   (unsigned long long)len, (unsigned long long)flags, (long long)r, err);
-        if (r >= 0) {   // no source address, no control data
-            unsigned char *m = (unsigned char *)(uintptr_t)msg;
-            memset(m + 8, 0, 4);
-            memset(m + 0x28, 0, 4);
-            memset(m + 0x2c, 0, 4);
-        }
-        ret_x(c, (uint64_t)r);
-        return;
-    }
-    ret_x(c, 0);
-}
-// nnsocketPoll(pollfd *fds, nfds, timeout): traced for the lobby's sockets (a pollfd is {int fd; short events, revents})
-static void ov_poll(SarCpu *c) {
-    uint64_t fds = arg_x(c, 0), nfds = arg_x(c, 1), lr = c->x[30];
-    int64_t timeout = (int64_t)(int32_t)arg_x(c, 2);
-    int64_t r = (int64_t)(int32_t)g_api->call_original(c);
-    if (g_cfg.verbose && fds && nfds && nfds <= 16 && lr != 0x710fe2ef40) {   // not the game's 60 Hz socket-pair poll
-        char line[512];
-        int o = snprintf(line, sizeof line, "online: poll(%llu, %lld ms) -> %lld:", (unsigned long long)nfds,
-                         (long long)timeout, (long long)r);
-        for (uint64_t i = 0; i < nfds && o < (int)sizeof line - 40; i++) {
-            const unsigned char *p = (const unsigned char *)(uintptr_t)(fds + 8 * i);
-            int32_t fd; int16_t ev, rev;
-            memcpy(&fd, p, 4); memcpy(&ev, p + 4, 2); memcpy(&rev, p + 6, 2);
-            o += snprintf(line + o, sizeof line - o, " fd %d %#x/%#x", fd, (unsigned)(uint16_t)ev, (unsigned)(uint16_t)rev);
-        }
-        static atomic_int shown;
-        if (atomic_fetch_add(&shown, 1) < 400) sfmp_log("%s [caller %#llx]", line, (unsigned long long)lr);
-    }
-    ret_x(c, (uint64_t)r);
+int online_lobby(char *host, size_t host_cap, char *port, size_t port_cap) {
+    if (!g_cfg.server[0]) return 0;
+    atomic_store(&g_lobby_fixed, 1);
+    snprintf(host, host_cap, "%s", g_cfg.server);
+    snprintf(port, port_cap, "%s", g_port_str);
+    return 1;
 }
 // Clocks, traced (verbose): gRPC times with clock_gettime, the game may make deadlines from the network clock
 static void ov_clock_gettime(SarCpu *c) {
@@ -655,8 +425,6 @@ void online_hook_game_log(void) {
     int ok = g_api->override_address(GAME_LOG_ADDR, ov_game_log);
     sfmp_log("online: the game's log %s (debug mode)", ok ? "hooked" : "not hooked");
 }
-static void ov_getaddrinfo_c(SarCpu *c) { getaddrinfo_common(c, "nnsocketGetAddrInfo"); }
-static void ov_getaddrinfo_cpp(SarCpu *c) { getaddrinfo_common(c, "nn::socket::GetAddrInfo"); }
 
 // ---- errors ------------------------------------------------------------------------------------------------------
 static void ov_show_error_result(SarCpu *c) {
@@ -702,20 +470,9 @@ static const Reg kRegs[] = {
     {"_ZN2nn2ec20PopPurchasedItemInfoEPNS0_17PurchasedItemInfoE", ov_false},
     {"_ZN2nn10streamplay30GetConnectionStateChangedEventEv", ov_streamplay_event},
     {"_ZN2nn3aoc31GetAddOnContentListChangedEventEPNS_2os11SystemEventE", ov_aoc_event},
-    {"nnsocketSocket", ov_socket},
-    {"_ZN2nn6socket6SocketEiii", ov_socket},
-    {"nnsocketSetSockOpt", ov_setsockopt},
-    {"nnsocketGetSockOpt", ov_getsockopt},
-    {"nnsocketClose", ov_close},
-    {"nnsocketSendMsg", ov_sendmsg},
-    {"nnsocketRecvMsg", ov_recvmsg},
-    {"nnsocketPoll", ov_poll},
-    {"poll", ov_poll},
     {"clock_gettime", ov_clock_gettime},
     {"_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_net_clock_get},
     {"_ZN2nn4time26StandardNetworkSystemClock3nowEv", ov_net_clock_now},
-    {"nnsocketGetAddrInfo", ov_getaddrinfo_c},
-    {"_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_", ov_getaddrinfo_cpp},
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},
     {"_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", ov_show_error_code},
     {"_ZN2nn4pctl25TryBeginFreeCommunicationEb", ov_ok},
@@ -754,10 +511,6 @@ static void resolve_events(void *user) {
     g_create_event = sfmp_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
     g_signal_event = sfmp_sym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
     g_destroy_event = sfmp_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
-    g_send_fn = sfmp_sym("nnsocketSend");
-    g_recv_fn = sfmp_sym("nnsocketRecv");
-    g_errno_fn = sfmp_sym("nnsocketGetLastErrno");
-    g_errno_loc_fn = sfmp_sym("__errno_location");
     if (!g_create_event || !g_signal_event)
         sfmp_log("online: nn::os system events not found in the sdk: the account and clock tasks will fail");
 }
@@ -769,20 +522,8 @@ int online_install(void) {
     }
     snprintf(g_port_str, sizeof g_port_str, "%u", (unsigned)g_cfg.port);
     atomic_store(&g_lobby_fixed, 0);
-    uint32_t want = SAR_NET_OUTBOUND | SAR_NET_NIFM_UP;
-    uint32_t on = g_api->net_enable(want, 1);
-    if ((on & want) != want) {
-        sfmp_log("online: the runtime refused its network (flags %#x; recomp.ini network = off?): staying offline", on);
-        return -1;
-    }
-    const char *nf = getenv("SFMP_NET_FIXES");
-    g_net_fixes = !(nf && nf[0] == '0');
-    if (!g_net_fixes) sfmp_log("online: the runtime socket fixes are off (SFMP_NET_FIXES=0)");
     int n = 0;
     for (int i = 0; i < N_REGS; i++) {
-        SarGuestFn fn = kRegs[i].fn;
-        if (!g_net_fixes && (fn == ov_socket || fn == ov_setsockopt || fn == ov_getsockopt || fn == ov_close ||
-                             fn == ov_sendmsg || fn == ov_recvmsg)) continue;
         if (g_api->override_symbol(kRegs[i].name, kWrapped[i])) n++;
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }

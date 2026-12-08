@@ -16,13 +16,18 @@ static int failures, checks;
 SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_version, const char **message);
 int nettrace_entry_count(void);
 const char *nettrace_entry_name(int i);
+int netsock_count(void);
+const char *netsock_name(int i);
+void netsock_test_reset(void);
+extern char netsock_test_node[256], netsock_test_service[32];
+int sdkcrypto_count(void);
+const char *sdkcrypto_name(int i);
+SarGuestFn sdkcrypto_fn(int i);
 
 // ---- the fake runtime ----------------------------------------------------------------------------------------------
 enum { MAX_OV = 256 };
 static struct { char name[256]; SarGuestFn fn; } g_ov[MAX_OV];
 static int g_nov;
-static uint32_t g_net;
-static int g_net_refuse;
 static char g_settings[16][2][512];
 static int g_nsettings;
 static SarGuestFn g_original;   // what call_original runs in this test
@@ -60,11 +65,6 @@ static uint64_t fk_call(SarCpu *c, uint64_t fn, int n, ...) {
     ((SarGuestFn)(uintptr_t)fn)(&sub);
     return sub.x[0];
 }
-static uint32_t fk_net_enable(uint32_t flags, int on) {
-    if (g_net_refuse) return 0;
-    g_net = on ? g_net | flags : g_net & ~flags;
-    return g_net;
-}
 static int fk_setting_get(const char *key, char *out, size_t cap) {
     for (int i = 0; i < g_nsettings; i++)
         if (!strcmp(g_settings[i][0], key)) { snprintf(out, cap, "%s", g_settings[i][1]); return 1; }
@@ -91,18 +91,28 @@ static uint64_t fk_module_base(const char *m) { return !strcmp(m, "main") ? 0x71
 static int g_created, g_signalled;
 static void g_create_fn(SarCpu *c) { g_created++; c->x[0] = 0; }
 static void g_signal_fn(SarCpu *c) { g_signalled++; (void)c; }
+// the C library's errno and the game's heap, as host functions too
+static int g_errno, g_mallocs, g_frees;
+static void g_errno_fn(SarCpu *c) { c->x[0] = (uint64_t)(uintptr_t)&g_errno; }
+static void g_malloc_fn(SarCpu *c) { g_mallocs++; c->x[0] = (uint64_t)(uintptr_t)malloc((size_t)c->x[0]); }
+static void g_free_fn(SarCpu *c) { g_frees++; free((void *)(uintptr_t)c->x[0]); }
 static uint64_t fk_guest_symbol(const char *name) {
     if (strstr(name, "CreateSystemEvent")) return (uint64_t)(uintptr_t)g_create_fn;
     if (strstr(name, "SignalSystemEvent")) return (uint64_t)(uintptr_t)g_signal_fn;
+    if (!strcmp(name, "__errno_location")) return (uint64_t)(uintptr_t)g_errno_fn;
+    if (!strcmp(name, "malloc")) return (uint64_t)(uintptr_t)g_malloc_fn;
+    if (!strcmp(name, "free")) return (uint64_t)(uintptr_t)g_free_fn;
     return 0;
 }
 
 static SarPluginApi g_api_fake;
 static char g_mod_dir[512];
+static const char *g_hooks_path;
 static const char *g_game_version = "2.0.0";
 
 static void reset(void) {
-    g_nov = 0; g_net = 0; g_net_refuse = 0; g_nsettings = 0; g_original = NULL; g_nloaded = 0;
+    g_nov = 0; g_nsettings = 0; g_original = NULL; g_nloaded = 0;
+    netsock_test_reset();
     g_notice[0] = 0; g_created = g_signalled = 0;
     memset(&g_api_fake, 0, sizeof g_api_fake);
     g_api_fake.size = sizeof g_api_fake;
@@ -117,7 +127,6 @@ static void reset(void) {
     g_api_fake.on_game_loaded = fk_on_game_loaded;
     g_api_fake.call = fk_call;
     g_api_fake.call_original = fk_call_original;
-    g_api_fake.net_enable = fk_net_enable;
     g_api_fake.setting_get = fk_setting_get;
     g_api_fake.notice = fk_notice;
     g_api_fake.on_exit = fk_on_exit;
@@ -131,9 +140,6 @@ static void reset(void) {
 
 // ---- "the SDK's" getaddrinfo: records what it was asked --------------------------------------------------------------
 static char g_seen_node[256], g_seen_service[32];
-static _Alignas(16) unsigned char g_stack[4096];   // the guest stack the getaddrinfo override borrows from
-#define STACK_TOP ((uint64_t)(uintptr_t)(g_stack + sizeof g_stack))
-static void sdk_zero(SarCpu *c) { c->x[0] = 0; }
 static void sdk_getaddrinfo(SarCpu *c) {
     snprintf(g_seen_node, sizeof g_seen_node, "%s", c->x[0] ? (const char *)(uintptr_t)c->x[0] : "(null)");
     snprintf(g_seen_service, sizeof g_seen_service, "%s", c->x[1] ? (const char *)(uintptr_t)c->x[1] : "(null)");
@@ -168,8 +174,8 @@ static void test_trace_mode(void) {
     set("mode", "trace");
     const char *msg = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, &msg) == 0);
-    CHECK(g_nov == nettrace_entry_count());
-    CHECK(g_net == 0);   // trace without net=1 leaves the runtime offline
+    CHECK(g_nov == nettrace_entry_count() + sdkcrypto_count());   // the trace, and the SDK's crypto (always the mod's)
+    CHECK(find("_ZN2nn6socket5CloseEi") == NULL);   // trace without net=1: the sockets stay the runtime's (offline)
     // a traced call passes through unchanged
     SarGuestFn f = find("nnsocketGetAddrInfo");
     CHECK(f != NULL);
@@ -193,7 +199,32 @@ static void test_trace_net(void) {
     set("mode", "trace");
     set("net", "1");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_net == (SAR_NET_OUTBOUND | SAR_NET_NIFM_UP));
+    // the mod's network: every socket and nifm name it answers is overridden once, and nifm says "connected"
+    int dup = 0;
+    for (int i = 0; i < g_nov; i++)
+        for (int j = i + 1; j < g_nov; j++) dup += !strcmp(g_ov[i].name, g_ov[j].name);
+    CHECK(dup == 0);
+    for (int i = 0; i < netsock_count(); i++) CHECK(find(netsock_name(i)) != NULL);
+    SarGuestFn avail = find("_ZN2nn4nifm18IsNetworkAvailableEv"), ip = find("_ZN2nn4nifm26GetCurrentPrimaryIpAddressEPNS_6socket6InAddrE");
+    CHECK(avail && ip);
+    SarCpu c = {0};
+    avail(&c);
+    CHECK(c.x[0] == 1);
+    uint8_t addr[4] = {0};
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)addr;
+    ip(&c);
+    CHECK(c.x[0] == 0 && addr[0] != 0);
+    // the console maker's names are refused in trace mode too (no lobby to send them to)
+    SarGuestFn gai = find("nnsocketGetAddrInfo");
+    uint64_t res = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)"t-1-lp1.lp1.t.npln.srv.nintendo.net";
+    c.x[3] = (uint64_t)(uintptr_t)&res;
+    netsock_test_node[0] = 0;
+    gai(&c);
+    CHECK(c.x[0] == 8 && res == 0 && netsock_test_node[0] == 0);
+    CHECK(find("_ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE") != NULL);
 }
 
 // A self-signed DER stand-in: the plugin does not parse it, only carries it.
@@ -215,6 +246,293 @@ static void write_pem(const char *path) {
     fclose(f);
 }
 
+static void sdk_seven(SarCpu *c) { c->x[0] = 7; }
+// ---- netsock.c: names --------------------------------------------------------------------------------------------------
+#define P(x) ((uint64_t)(uintptr_t)(x))
+static void call3(SarGuestFn f, SarCpu *c, uint64_t a, uint64_t b, uint64_t d) {
+    memset(c, 0, sizeof *c);
+    c->x[0] = a; c->x[1] = b; c->x[2] = d;
+    f(c);
+}
+static void test_online_names(void) {
+    SarGuestFn gai = find("nnsocketGetAddrInfo"), gai2 = find("_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_");
+    SarGuestFn gai3 = find("getaddrinfo"), fai = find("nnsocketFreeAddrInfo");
+    CHECK(gai && gai2 && gai3 && fai);
+    if (!gai || !gai2 || !gai3 || !fai) return;
+    SarCpu c;
+    // NPLN names go to the lobby, with the lobby's port; the answer is the game's addrinfo, in network order, in one
+    // block of the game's heap
+    SarGuestFn all[3] = {gai, gai2, gai3};
+    for (int k = 0; k < 3; k++) {
+        uint64_t res = 0;
+        int mallocs = g_mallocs, frees = g_frees;
+        uint8_t hints[0x30] = {0};
+        hints[8] = 1;   // SOCK_STREAM
+        memset(&c, 0, sizeof c);
+        c.x[0] = P("t-1a2b-lp1.lp1.t.npln.srv.nintendo.net"); c.x[1] = P("443"); c.x[2] = P(hints); c.x[3] = P(&res);
+        all[k](&c);
+        CHECK(c.x[0] == 0 && res != 0);
+        CHECK(!strcmp(netsock_test_node, "127.0.0.1") && !strcmp(netsock_test_service, "8905"));
+        CHECK(g_mallocs == mallocs + 1);
+        if (res) {
+            const uint8_t *ai = (const uint8_t *)(uintptr_t)res;
+            int32_t family, socktype; uint32_t alen; uint64_t sap, next;
+            memcpy(&family, ai + 4, 4); memcpy(&socktype, ai + 8, 4); memcpy(&alen, ai + 0x10, 4);
+            memcpy(&sap, ai + 0x20, 8); memcpy(&next, ai + 0x28, 8);
+            CHECK(family == 2 && socktype == 1 && alen == 16 && sap != 0 && next == 0);
+            const uint8_t *sa = (const uint8_t *)(uintptr_t)sap;
+            CHECK(sa[0] == 16 && sa[1] == 2);
+            CHECK(sa[2] == (g_cfg.port >> 8) && sa[3] == (g_cfg.port & 0xff));
+            CHECK(sa[4] == 127 && sa[5] == 0 && sa[6] == 0 && sa[7] == 1);
+            call3(fai, &c, res, 0, 0);
+            CHECK(g_frees == frees + 1);
+        }
+    }
+    // the console maker's other names are refused, never resolved
+    uint64_t res = 0;
+    netsock_test_node[0] = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = P("receive-lp1.dg.srv.nintendo.net"); c.x[3] = P(&res);
+    gai(&c);
+    CHECK(netsock_test_node[0] == 0 && c.x[0] == 8 && res == 0);
+    // other names go to the host's resolver as they are (the tests resolve no name: EAI_NONAME)
+    memset(&c, 0, sizeof c);
+    c.x[0] = P("turn.example.org"); c.x[1] = P("3478"); c.x[3] = P(&res);
+    gai(&c);
+    CHECK(!strcmp(netsock_test_node, "turn.example.org") && !strcmp(netsock_test_service, "3478") && c.x[0] == 8);
+    // a literal resolves to itself; an IPv6-only question has no answer
+    memset(&c, 0, sizeof c);
+    c.x[0] = P("192.0.2.9"); c.x[1] = P("80"); c.x[3] = P(&res);
+    gai(&c);
+    CHECK(c.x[0] == 0 && res != 0);
+    if (res) {
+        uint64_t sap; memcpy(&sap, (const uint8_t *)(uintptr_t)res + 0x20, 8);
+        const uint8_t *sa = (const uint8_t *)(uintptr_t)sap;
+        CHECK(sa[2] == 0 && sa[3] == 80 && sa[4] == 192 && sa[7] == 9);
+        call3(fai, &c, res, 0, 0);
+    }
+    uint8_t hints6[0x30] = {0};
+    hints6[4] = 28;
+    memset(&c, 0, sizeof c);
+    c.x[0] = P("192.0.2.9"); c.x[2] = P(hints6); c.x[3] = P(&res);
+    gai(&c);
+    CHECK(c.x[0] == 8);
+    // gethostbyname: the lobby for an NPLN name, nothing for the console maker's others
+    SarGuestFn ghn = find("_ZN2nn6socket16GetHostEntByNameEPKc");
+    CHECK(ghn != NULL);
+    if (ghn) {
+        call3(ghn, &c, P("gamesync.npln.nintendo.net"), 0, 0);
+        CHECK(c.x[0] != 0);
+        if (c.x[0]) {
+            const uint8_t *h = (const uint8_t *)(uintptr_t)c.x[0];
+            int32_t type, len; uint64_t list, first;
+            memcpy(&type, h + 0x10, 4); memcpy(&len, h + 0x14, 4); memcpy(&list, h + 0x18, 8);
+            memcpy(&first, (const void *)(uintptr_t)list, 8);
+            CHECK(type == 2 && len == 4 && first && !memcmp((const void *)(uintptr_t)first, "\x7f\0\0\1", 4));
+        }
+        call3(ghn, &c, P("ctest.cdn.nintendo.net"), 0, 0);
+        CHECK(c.x[0] == 0);
+    }
+}
+
+// ---- netsock.c: sockets, on the host's loopback ------------------------------------------------------------------------
+typedef struct { int32_t fd; int16_t events, revents; } TPoll;
+static int64_t ret(const SarCpu *c) { return (int64_t)(int32_t)c->x[0]; }
+static void test_sockets(void) {
+    SarGuestFn sock = find("nnsocketSocket"), bnd = find("nnsocketBind"), lst = find("nnsocketListen");
+    SarGuestFn gsn = find("nnsocketGetSockName"), con = find("nnsocketConnect"), fcn = find("nnsocketFcntl");
+    SarGuestFn pol = find("nnsocketPoll"), acc = find("nnsocketAccept"), smsg = find("nnsocketSendMsg");
+    SarGuestFn rmsg = find("nnsocketRecvMsg"), rcv = find("_ZN2nn6socket4RecvEiPvmi"), snd = find("_ZN2nn6socket4SendEiPKvmi");
+    SarGuestFn sso = find("nnsocketSetSockOpt"), gso = find("nnsocketGetSockOpt"), cls = find("nnsocketClose");
+    SarGuestFn lerr = find("_ZN2nn6socket12GetLastErrorEv"), lclose = find("close"), sel = find("_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE");
+    SarGuestFn efd = find("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE"), efr = find("_ZN2nn6socket11EventFdReadEiPm");
+    SarGuestFn efw = find("_ZN2nn6socket12EventFdWriteEim"), sto = find("_ZN2nn6socket6SendToEiPKvmiPK8sockaddrj");
+    SarGuestFn rfr = find("_ZN2nn6socket8RecvFromEiPvmiP8sockaddrPj");
+    CHECK(sock && bnd && lst && gsn && con && fcn && pol && acc && smsg && rmsg && rcv && snd && sso && gso && cls && lerr &&
+          lclose && sel && efd && efr && efw && sto && rfr);
+    if (!sock || !bnd || !lst || !gsn || !con || !fcn || !pol || !acc || !smsg || !rmsg || !rcv || !snd || !sso || !gso ||
+        !cls || !lerr || !lclose || !sel || !efd || !efr || !efw || !sto || !rfr) return;
+    SarCpu c;
+    // IPv6 sockets are refused (gRPC falls back to IPv4), with the game's errno in the C library's
+    g_errno = 0;
+    call3(sock, &c, 28, 1, 6);
+    CHECK(ret(&c) == -1 && g_errno == 97);
+    memset(&c, 0, sizeof c);
+    lerr(&c);
+    CHECK(c.x[0] == 97);
+    // a listener on the loopback, a non-blocking client
+    call3(sock, &c, 2, 1, 6);
+    int srv = (int)ret(&c);
+    CHECK(srv >= 256);
+    uint8_t addr[16] = {16, 2, 0, 0, 127, 0, 0, 1}, got[16] = {0};
+    uint32_t len = sizeof got;
+    call3(bnd, &c, (uint64_t)srv, P(addr), 16);
+    CHECK(ret(&c) == 0);
+    call3(lst, &c, (uint64_t)srv, 4, 0);
+    CHECK(ret(&c) == 0);
+    call3(gsn, &c, (uint64_t)srv, P(got), P(&len));
+    CHECK(ret(&c) == 0 && len == 16 && got[0] == 16 && got[1] == 2 && got[4] == 127 && (got[2] | got[3]));
+    call3(sock, &c, 2, 1, 6);
+    int cli = (int)ret(&c);
+    CHECK(cli >= 256 && cli != srv);
+    call3(fcn, &c, (uint64_t)cli, 4, 0x800);
+    CHECK(ret(&c) == 0);
+    call3(fcn, &c, (uint64_t)cli, 3, 0);
+    CHECK(ret(&c) == 0x800);
+    g_errno = 0;
+    call3(con, &c, (uint64_t)cli, P(got), 16);
+    CHECK(ret(&c) == 0 || (ret(&c) == -1 && g_errno == 115));   // EINPROGRESS, as Linux says it
+    TPoll p = {srv, 1, 0};
+    call3(pol, &c, P(&p), 1, 3000);
+    CHECK(ret(&c) == 1 && (p.revents & 1));
+    uint8_t peer[16] = {0};
+    len = sizeof peer;
+    call3(acc, &c, (uint64_t)srv, P(peer), P(&len));
+    int conn = (int)ret(&c);
+    CHECK(conn >= 256 && len == 16 && peer[1] == 2 && peer[4] == 127);
+    p = (TPoll){cli, 4, 0};
+    call3(pol, &c, P(&p), 1, 3000);
+    CHECK(ret(&c) == 1 && (p.revents & 4));
+    p = (TPoll){conn, 0, 0};   // no event asked: nothing, and no error
+    call3(pol, &c, P(&p), 1, 0);
+    CHECK(ret(&c) == 0 && p.revents == 0);
+    // a TCP socket bound to "any address" stays on the loopback (the game's own socket pairs)
+    {
+        uint8_t any[16] = {16, 2}, where[16] = {0};
+        uint32_t wl = sizeof where;
+        call3(sock, &c, 2, 1, 6);
+        int t = (int)ret(&c);
+        call3(bnd, &c, (uint64_t)t, P(any), 16);
+        CHECK(ret(&c) == 0);
+        call3(gsn, &c, (uint64_t)t, P(where), P(&wl));
+        CHECK(ret(&c) == 0 && where[4] == 127 && where[7] == 1);
+        call3(cls, &c, (uint64_t)t, 0, 0);
+    }
+    int so_error = -1;
+    len = sizeof so_error;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)cli; c.x[1] = 0xffff; c.x[2] = 0x1007; c.x[3] = P(&so_error); c.x[4] = P(&len);
+    gso(&c);
+    CHECK(ret(&c) == 0 && so_error == 0);
+    // nothing to read yet: EAGAIN on the non-blocking socket, and with MSG_DONTWAIT on the blocking one
+    char buf[32];
+    g_errno = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)cli; c.x[1] = P(buf); c.x[2] = sizeof buf;
+    rcv(&c);
+    CHECK(ret(&c) == -1 && g_errno == 11);
+    g_errno = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)conn; c.x[1] = P(buf); c.x[2] = sizeof buf; c.x[3] = 0x80;
+    rcv(&c);
+    CHECK(ret(&c) == -1 && g_errno == 11);
+    // sendmsg in two pieces, recvmsg into two pieces (gRPC's way)
+    struct { uint64_t base, len; } iov[2] = {{P("hello "), 6}, {P("world"), 5}};
+    uint8_t msg[0x30] = {0};
+    uint64_t iovp = P(iov);
+    int32_t two = 2;
+    memcpy(msg + 0x10, &iovp, 8); memcpy(msg + 0x18, &two, 4);
+    call3(smsg, &c, (uint64_t)cli, P(msg), 0);
+    CHECK(ret(&c) == 11);
+    p = (TPoll){conn, 1, 0};
+    call3(pol, &c, P(&p), 1, 3000);
+    CHECK(ret(&c) == 1 && p.revents == 1);
+    char a1[4] = {0}, a2[16] = {0};
+    struct { uint64_t base, len; } riov[2] = {{P(a1), sizeof a1}, {P(a2), sizeof a2}};
+    uint8_t rm[0x30];
+    memset(rm, 0xee, sizeof rm);
+    iovp = P(riov);
+    memset(rm, 0, 0x10);
+    memcpy(rm + 0x10, &iovp, 8); memcpy(rm + 0x18, &two, 4);
+    call3(rmsg, &c, (uint64_t)conn, P(rm), 0);
+    CHECK(ret(&c) == 11 && !memcmp(a1, "hell", 4) && !memcmp(a2, "o world", 7));
+    uint32_t ctl; memcpy(&ctl, rm + 0x28, 4);
+    CHECK(ctl == 0);
+    // select says the same as poll
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)conn; c.x[1] = P("ok"); c.x[2] = 2;
+    snd(&c);
+    CHECK(ret(&c) == 2);
+    uint8_t rset[128] = {0}, wset[128] = {0};
+    int64_t tv[2] = {3, 0};
+    rset[cli >> 3] |= (uint8_t)(1 << (cli & 7));
+    rset[srv >> 3] |= (uint8_t)(1 << (srv & 7));
+    wset[cli >> 3] |= (uint8_t)(1 << (cli & 7));
+    memset(&c, 0, sizeof c);
+    c.x[0] = 1024; c.x[1] = P(rset); c.x[2] = P(wset); c.x[4] = P(tv);
+    sel(&c);
+    CHECK(ret(&c) == 2 && (rset[cli >> 3] >> (cli & 7) & 1) && !(rset[srv >> 3] >> (srv & 7) & 1) && (wset[cli >> 3] >> (cli & 7) & 1));
+    // an option set is read back as set (gRPC checks TCP_NODELAY so)
+    int one = 1, back = 0;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)cli; c.x[1] = 6; c.x[2] = 1; c.x[3] = P(&one); c.x[4] = sizeof one;
+    sso(&c);
+    CHECK(ret(&c) == 0);
+    len = sizeof back;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)cli; c.x[1] = 6; c.x[2] = 1; c.x[3] = P(&back); c.x[4] = P(&len);
+    gso(&c);
+    CHECK(ret(&c) == 0 && back == 1 && len == sizeof back);
+    // UDP: a datagram to a bound socket, with where it came from
+    call3(sock, &c, 2, 2, 17);
+    int u1 = (int)ret(&c);
+    call3(sock, &c, 2, 2, 17);
+    int u2 = (int)ret(&c);
+    call3(bnd, &c, (uint64_t)u1, P(addr), 16);
+    call3(bnd, &c, (uint64_t)u2, P(addr), 16);
+    uint8_t a_u1[16] = {0}, a_u2[16] = {0}, from[16] = {0};
+    len = 16; call3(gsn, &c, (uint64_t)u1, P(a_u1), P(&len));
+    len = 16; call3(gsn, &c, (uint64_t)u2, P(a_u2), P(&len));
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)u2; c.x[1] = P("ping"); c.x[2] = 4; c.x[4] = P(a_u1); c.x[5] = 16;
+    sto(&c);
+    CHECK(ret(&c) == 4);
+    p = (TPoll){u1, 1, 0};
+    call3(pol, &c, P(&p), 1, 3000);
+    CHECK(ret(&c) == 1);
+    len = sizeof from;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)u1; c.x[1] = P(buf); c.x[2] = sizeof buf; c.x[4] = P(from); c.x[5] = P(&len);
+    rfr(&c);
+    CHECK(ret(&c) == 4 && !memcmp(buf, "ping", 4) && len == 16 && !memcmp(from, a_u2, 8));
+    // an eventfd polls with the sockets: readable while its count is not 0
+    call3(efd, &c, 0, 0x800, 0);
+    int ev = (int)ret(&c);
+    CHECK(ev >= 256);
+    uint64_t count = 0;
+    g_errno = 0;
+    call3(efr, &c, (uint64_t)ev, P(&count), 0);
+    CHECK(ret(&c) == -1 && g_errno == 11);
+    TPoll two_fds[2] = {{ev, 1, 0}, {u1, 1, 0}};
+    call3(pol, &c, P(two_fds), 2, 0);
+    CHECK(ret(&c) == 0);
+    call3(efw, &c, (uint64_t)ev, 3, 0);
+    call3(efw, &c, (uint64_t)ev, 4, 0);
+    CHECK(ret(&c) == 0);
+    call3(pol, &c, P(two_fds), 2, 3000);
+    CHECK(ret(&c) == 1 && two_fds[0].revents == 1 && two_fds[1].revents == 0);
+    call3(efr, &c, (uint64_t)ev, P(&count), 0);
+    CHECK(ret(&c) == 0 && count == 7);
+    call3(pol, &c, P(two_fds), 2, 0);
+    CHECK(ret(&c) == 0);
+    // closing: the mod's descriptors here, anything else (a file of the C library's) goes on to the SDK
+    int fds[6] = {srv, cli, conn, u1, u2, ev};
+    for (int i = 0; i < 6; i++) {
+        call3(i & 1 ? cls : lclose, &c, (uint64_t)fds[i], 0, 0);
+        CHECK(ret(&c) == 0);
+    }
+    g_errno = 0;
+    call3(cls, &c, (uint64_t)cli, 0, 0);
+    CHECK(ret(&c) == -1 && g_errno == 9);
+    p = (TPoll){cli, 1, 0};
+    call3(pol, &c, P(&p), 1, 0);
+    CHECK(ret(&c) == 1 && p.revents == 0x20);
+    g_original = sdk_seven;
+    call3(lclose, &c, 5, 0, 0);
+    CHECK(c.x[0] == 7);
+    g_original = NULL;
+}
+
 static void test_online_mode(void) {
     reset();
     char ca[600];
@@ -224,99 +542,10 @@ static void test_online_mode(void) {
     set("server", "127.0.0.1:8905");
     set("name", "Fox");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_net == (SAR_NET_OUTBOUND | SAR_NET_NIFM_UP));
-    CHECK(g_nloaded == 2);
-
-    // NPLN names go to the lobby, with the lobby's port
-    SarGuestFn gai = find("nnsocketGetAddrInfo");
-    CHECK(gai != NULL);
-    g_original = sdk_getaddrinfo;
+    CHECK(g_nloaded == 3);   // online's events, the fiber functions, the plugin's own
+    test_online_names();
+    test_sockets();
     SarCpu c = {0};
-    c.x[0] = (uint64_t)(uintptr_t)"t-1a2b-lp1.lp1.t.npln.srv.nintendo.net";
-    c.x[1] = (uint64_t)(uintptr_t)"443";
-    c.sp = STACK_TOP;
-    gai(&c);
-    CHECK(!strcmp(g_seen_node, "127.0.0.1"));
-    CHECK(!strcmp(g_seen_service, "8905"));
-    // the console maker's other names are refused, never resolved
-    g_seen_node[0] = 0;
-    memset(&c, 0, sizeof c);
-    c.x[0] = (uint64_t)(uintptr_t)"receive-lp1.dg.srv.nintendo.net";
-    c.sp = STACK_TOP;
-    gai(&c);
-    CHECK(g_seen_node[0] == 0);
-    CHECK(c.x[0] == 8);
-    // other names pass as they are
-    memset(&c, 0, sizeof c);
-    c.x[0] = (uint64_t)(uintptr_t)"turn.example.org";
-    c.sp = STACK_TOP;
-    gai(&c);
-    CHECK(!strcmp(g_seen_node, "turn.example.org"));
-    // IPv6 sockets are refused (gRPC falls back to IPv4); IPv4 ones pass
-    SarGuestFn sock = find("nnsocketSocket");
-    CHECK(sock != NULL);
-    if (sock) {
-        memset(&c, 0, sizeof c);
-        c.x[0] = 28; c.x[1] = 1;
-        sock(&c);
-        CHECK((int64_t)c.x[0] == -1);
-        g_original = sdk_zero;
-        memset(&c, 0, sizeof c);
-        c.x[0] = 2; c.x[1] = 1;
-        sock(&c);
-        CHECK(c.x[0] == 0);
-        g_original = sdk_getaddrinfo;
-    }
-    // a socket option set is read back as set, even when the runtime cannot answer it yet (gRPC's TCP_NODELAY check)
-    SarGuestFn sso = find("nnsocketSetSockOpt"), gso = find("nnsocketGetSockOpt"), cls = find("nnsocketClose");
-    CHECK(sso && gso && cls);
-    if (sso && gso && cls) {
-        g_original = sdk_zero;
-        int one = 1, got = 0;
-        uint32_t len = sizeof got;
-        memset(&c, 0, sizeof c);
-        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&one; c.x[4] = sizeof one;
-        sso(&c);
-        CHECK(c.x[0] == 0);
-        memset(&c, 0, sizeof c);
-        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&got; c.x[4] = (uint64_t)(uintptr_t)&len;
-        gso(&c);
-        CHECK(c.x[0] == 0 && got == 1 && len == sizeof got);
-        memset(&c, 0, sizeof c);
-        c.x[0] = 11;
-        cls(&c);                                    // closed: its options are forgotten
-        got = 0;
-        memset(&c, 0, sizeof c);
-        c.x[0] = 11; c.x[1] = 6; c.x[2] = 1; c.x[3] = (uint64_t)(uintptr_t)&got; c.x[4] = (uint64_t)(uintptr_t)&len;
-        gso(&c);
-        CHECK(got == 0);
-        g_original = sdk_getaddrinfo;
-    }
-    // the typed C++ overload does the same
-    SarGuestFn gai2 = find("_ZN2nn6socket11GetAddrInfoEPKcS2_PK8addrinfoPPS3_");
-    CHECK(gai2 != NULL);
-    memset(&c, 0, sizeof c);
-    c.x[0] = (uint64_t)(uintptr_t)"gamesync.npln.nintendo.net";
-    c.sp = STACK_TOP;
-    gai2(&c);
-    CHECK(!strcmp(g_seen_node, "127.0.0.1"));
-    // the replacement strings live in the guest's stack (below sp), and sp is given back
-    CHECK(c.sp == STACK_TOP);
-    // the lobby's IPv4 answer is written in network order (the runtime gives it byte-swapped)
-    uint64_t res = 0;
-    memset(&c, 0, sizeof c);
-    c.x[0] = (uint64_t)(uintptr_t)"t-42c42fb5-lp1.lp1.t.npln.srv.nintendo.net";
-    c.x[1] = (uint64_t)(uintptr_t)"443";
-    c.x[3] = (uint64_t)(uintptr_t)&res;
-    c.sp = STACK_TOP;
-    gai2(&c);
-    CHECK(c.x[0] == 0 && res != 0);
-    if (res) {
-        uint64_t sap; memcpy(&sap, (unsigned char *)(uintptr_t)res + 0x20, 8);
-        const unsigned char *sa = (const unsigned char *)(uintptr_t)sap;
-        CHECK(sa[2] == (g_cfg.port >> 8) && sa[3] == (g_cfg.port & 0xff));
-        CHECK(sa[4] == 127 && sa[5] == 0 && sa[6] == 0 && sa[7] == 1);
-    }
 
     // TLS trust: the lobby CA, as DER, is the one built-in certificate
     SarGuestFn sz = find("_ZN2nn3ssl14BuiltInManager28GetBuiltInCertificateBufSizeEPjPNS0_15CaCertificateIdEj");
@@ -421,21 +650,9 @@ static void test_online_without_ca(void) {
     set("mode", "online");
     set("ca", "Z:/nowhere/none.pem");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_net == 0);                                   // stays offline
+    CHECK(find("_ZN2nn6socket5CloseEi") == NULL);        // stays offline: the sockets are not the mod's
     CHECK(find("nnsocketGetAddrInfo") != NULL);          // but traced
     CHECK(strstr(g_notice, "not set up") != NULL);
-}
-
-static void test_online_net_refused(void) {
-    reset();
-    char ca[600];
-    snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
-    write_pem(ca);
-    set("mode", "online");
-    g_net_refuse = 1;
-    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(find("_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE") == NULL ||
-          strstr(g_notice, "not set up"));
 }
 
 static void test_other_game_version(void) {
@@ -483,14 +700,18 @@ static void test_features(void) {
     CHECK(features_debug_mode() == 1);
     CHECK(!strcmp(g_cfg.server, "127.0.0.1"));
     CHECK(online_set_lobby("192.0.2.7", 0) == 1);          // the browser may move it before the first lookup
-    SarGuestFn gai = find("nnsocketGetAddrInfo");
-    g_original = sdk_getaddrinfo;
+    SarGuestFn gai = find("nnsocketGetAddrInfo"), fai = find("nnsocketFreeAddrInfo");
+    uint64_t res = 0;
     SarCpu c = {0};
     c.x[0] = (uint64_t)(uintptr_t)"gamesync.npln.nintendo.net";
     c.x[1] = (uint64_t)(uintptr_t)"443";
-    c.sp = STACK_TOP;
+    c.x[3] = (uint64_t)(uintptr_t)&res;
     gai(&c);
-    CHECK(!strcmp(g_seen_node, "192.0.2.7") && !strcmp(g_seen_service, "8905"));
+    CHECK(c.x[0] == 0 && res != 0);
+    CHECK(!strcmp(netsock_test_node, "192.0.2.7") && !strcmp(netsock_test_service, "8905"));
+    memset(&c, 0, sizeof c);
+    c.x[0] = res;
+    fai(&c);
     CHECK(online_set_lobby("198.51.100.1", 0) == 0);       // and never after
     CHECK(!strcmp(g_cfg.server, "192.0.2.7"));
     CHECK(online_set_lobby("", 0) == 0);
@@ -516,7 +737,7 @@ static void test_features(void) {
 
 static void test_old_runtime(void) {
     reset();
-    g_api_fake.net_enable = NULL;
+    g_api_fake.call_original = NULL;
     const char *msg = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, &msg) != 0);
     CHECK(msg && strstr(msg, "plugin API"));
@@ -550,19 +771,240 @@ static void test_seat(void) {
 #endif
 }
 
+// ---- sdkcrypto.c: the SDK's nn::crypto functions against the standards' vectors -------------------------------------------
+// The objects are laid out as the SDK's (sdkcrypto.c's header); the overrides are called as the game calls them.
+static void hex(uint8_t *out, const char *h) {
+    for (size_t i = 0; h[2 * i]; i++) {
+        unsigned v;
+        sscanf(h + 2 * i, "%2x", &v);
+        out[i] = (uint8_t)v;
+    }
+}
+static int is_hex(const uint8_t *b, const char *h) {
+    uint8_t want[128];
+    hex(want, h);
+    return !memcmp(b, want, strlen(h) / 2);
+}
+#define CR "_ZN2nn6crypto6detail"
+static SarGuestFn g_enc128;
+static void block_enc128(SarCpu *c) {   // a mode object's block function: fn(dst, src, cipher)
+    uint64_t dst = c->x[0], src = c->x[1], cipher = c->x[2];
+    c->x[0] = cipher; c->x[1] = dst; c->x[2] = 16; c->x[3] = src; c->x[4] = 16;
+    g_enc128(c);
+}
+static void run5(SarGuestFn f, uint64_t a, uint64_t b, uint64_t d, uint64_t e, uint64_t g) {
+    SarCpu c = {0};
+    c.x[0] = a; c.x[1] = b; c.x[2] = d; c.x[3] = e; c.x[4] = g;
+    f(&c);
+}
+static void test_crypto(void) {
+    reset();
+    set("mode", "trace");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    for (int i = 0; i < sdkcrypto_count(); i++) CHECK(find(sdkcrypto_name(i)) == sdkcrypto_fn(i));
+    CHECK(sdkcrypto_count() == 27);
+    // each is called directly inside the sdk: it must be in the mod's hooks.txt (argv[2]), with the unnamed multiply
+    if (g_hooks_path) {
+        static char hooks[16384];
+        FILE *hf = fopen(g_hooks_path, "rb");
+        CHECK(hf != NULL);
+        size_t hn = hf ? fread(hooks, 1, sizeof hooks - 1, hf) : 0;
+        if (hf) fclose(hf);
+        hooks[hn] = 0;
+        for (int i = 0; i < sdkcrypto_count(); i++) {
+            char line[200];
+            snprintf(line, sizeof line, "\nsdk %s\n", sdkcrypto_name(i));
+            CHECK(strstr(hooks, line) != NULL);
+        }
+        CHECK(strstr(hooks, "\nsdk 0x17c90\n") != NULL);
+        CHECK(strstr(hooks, "\nmain 0xb7bf280\n") && strstr(hooks, "\nmain 0xb6ac800\n"));
+        CHECK(strstr(hooks, "\nsdk _ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE\n") != NULL);
+    }
+    // AES, FIPS-197 appendix C: key expansion, a block each way (a decryptor is initialized apart, as the SDK does)
+    static const struct { int bits; const char *sz, *ct; } kAes[3] = {
+        {128, "16", "69c4e0d86a7b0430d8cdb78070b4c55a"}, {192, "24", "dda97ca4864cdfe06eaf70a0ec0d7191"},
+        {256, "32", "8ea2b7ca516745bfeafc49904b496089"}};
+    uint8_t key[32], pt[16], out[64], back[16];
+    for (int i = 0; i < 32; i++) key[i] = (uint8_t)i;
+    hex(pt, "00112233445566778899aabbccddeeff");
+    for (int k = 0; k < 3; k++) {
+        char name[128];
+        _Alignas(16) uint8_t enc[0x100], dec[0x100];
+        snprintf(name, sizeof name, CR "7AesImplILm%sEE10InitializeEPKvmb", kAes[k].sz);
+        SarGuestFn init = find(name);
+        snprintf(name, sizeof name, "_ZNK2nn6crypto6detail7AesImplILm%sEE12EncryptBlockEPvmPKvm", kAes[k].sz);
+        SarGuestFn e = find(name);
+        snprintf(name, sizeof name, "_ZNK2nn6crypto6detail7AesImplILm%sEE12DecryptBlockEPvmPKvm", kAes[k].sz);
+        SarGuestFn d = find(name);
+        CHECK(init && e && d);
+        if (!init || !e || !d) continue;
+        run5(init, P(enc), P(key), (uint64_t)kAes[k].bits / 8, 1, 0);
+        run5(init, P(dec), P(key), (uint64_t)kAes[k].bits / 8, 0, 0);
+        run5(e, P(enc), P(out), 16, P(pt), 16);
+        CHECK(is_hex(out, kAes[k].ct));
+        run5(d, P(dec), P(back), 16, P(out), 16);
+        CHECK(!memcmp(back, pt, 16));
+        if (k == 0) CHECK(is_hex(enc + 160, "13111d7fe3944a17f307a78b4d2b30c5"));   // round key 10 of C.1
+    }
+    // SHA-1 and SHA-256 (FIPS 180): "abc" in one piece, the 56-byte message in pieces of 7
+    static const char kLong[] = "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq";
+    SarGuestFn s1u = find(CR "8Sha1Impl6UpdateEPKvm"), s1h = find(CR "8Sha1Impl7GetHashEPvm");
+    SarGuestFn s2u = find(CR "10Sha256Impl6UpdateEPKvm"), s2h = find(CR "10Sha256Impl7GetHashEPvm");
+    CHECK(s1u && s1h && s2u && s2h);
+    if (s1u && s1h && s2u && s2h) {
+        static const uint32_t kH1[5] = {0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476, 0xc3d2e1f0};
+        static const uint32_t kH2[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
+        for (int pass = 0; pass < 2; pass++) {
+            _Alignas(8) uint8_t sha1[0x70] = {0}, sha2[0x78] = {0};
+            memcpy(sha1, kH1, sizeof kH1); sha1[0x68] = 1;
+            memcpy(sha2, kH2, sizeof kH2); sha2[0x70] = 1;
+            if (!pass) {
+                run5(s1u, P(sha1), P("abc"), 3, 0, 0);
+                run5(s2u, P(sha2), P("abc"), 3, 0, 0);
+            } else {
+                for (size_t at = 0; at < 56; at += 7) {
+                    run5(s1u, P(sha1), P(kLong + at), 7, 0, 0);
+                    run5(s2u, P(sha2), P(kLong + at), 7, 0, 0);
+                }
+            }
+            run5(s1h, P(sha1), P(out), 20, 0, 0);
+            CHECK(is_hex(out, pass ? "84983e441c3bd26ebaae4aa1f95129e5e54670f1" : "a9993e364706816aba3e25717850c26c9cd0d89d"));
+            run5(s1h, P(sha1), P(out), 20, 0, 0);   // asked again: the same digest
+            CHECK(is_hex(out, pass ? "84983e441c3bd26ebaae4aa1f95129e5e54670f1" : "a9993e364706816aba3e25717850c26c9cd0d89d"));
+            run5(s2h, P(sha2), P(out), 32, 0, 0);
+            CHECK(is_hex(out, pass ? "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+                                   : "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+        }
+        // 200 bytes: over three blocks, through ProcessBlocks' path of Update
+        _Alignas(8) uint8_t sha2[0x78] = {0};
+        uint8_t zeros[200] = {0};
+        memcpy(sha2, kH2, sizeof kH2); sha2[0x70] = 1;
+        run5(s2u, P(sha2), P(zeros), 1, 0, 0);
+        run5(s2u, P(sha2), P(zeros + 1), 199, 0, 0);
+        run5(s2h, P(sha2), P(out), 32, 0, 0);
+        _Alignas(8) uint8_t once[0x78] = {0};
+        memcpy(once, kH2, sizeof kH2); once[0x70] = 1;
+        run5(s2u, P(once), P(zeros), 200, 0, 0);
+        run5(s2h, P(once), P(back), 32, 0, 0);
+        uint8_t first16[16];
+        memcpy(first16, back, 16);
+        CHECK(!memcmp(out, first16, 16));
+    }
+    // AES-128 modes, NIST SP 800-38A (F.2.1, F.2.2, F.5.1)
+    SarGuestFn init = find(CR "7AesImplILm16EE10InitializeEPKvmb");
+    SarGuestFn cbce = find(CR "11CbcModeImplINS0_12AesEncryptorILm16EEEE13EncryptBlocksEPhS6_PKhiPKS4_");
+    SarGuestFn cbcd = find(CR "11CbcModeImplINS0_12AesDecryptorILm16EEEE13DecryptBlocksEPhS6_PKhiPKS4_");
+    SarGuestFn ctr = find(CR "11CtrModeImplINS0_12AesEncryptorILm16EEEE13ProcessBlocksEPhPKhi");
+    CHECK(init && cbce && cbcd && ctr);
+    _Alignas(16) uint8_t enc[0x100], dec[0x100];
+    uint8_t k38[16], iv[16], p2[32], c2[32];
+    hex(k38, "2b7e151628aed2a6abf7158809cf4f3c");
+    hex(p2, "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51");
+    if (init && cbce && cbcd && ctr) {
+        run5(init, P(enc), P(k38), 16, 1, 0);
+        run5(init, P(dec), P(k38), 16, 0, 0);
+        hex(iv, "000102030405060708090a0b0c0d0e0f");
+        run5(cbce, P(c2), P(iv), P(p2), 2, P(enc));
+        CHECK(is_hex(c2, "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b2"));
+        CHECK(!memcmp(iv, c2 + 16, 16));   // the chaining value goes on
+        hex(iv, "000102030405060708090a0b0c0d0e0f");
+        run5(cbcd, P(c2), P(iv), P(c2), 2, P(dec));   // in place
+        CHECK(!memcmp(c2, p2, 32));
+        _Alignas(8) uint8_t ctr_obj[0x20] = {0};
+        uint64_t encp = P(enc);
+        memcpy(ctr_obj, &encp, 8);
+        hex(ctr_obj + 8, "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+        run5(ctr, P(ctr_obj), P(c2), P(p2), 2, 0);
+        CHECK(is_hex(c2, "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"));
+        CHECK(is_hex(ctr_obj + 8, "f0f1f2f3f4f5f6f7f8f9fafbfcfdff01"));
+    }
+    // GHASH, the GCM specification's test case 2: H = E(0, 0), one block of ciphertext, then the lengths
+    SarGuestFn gup = find(CR "10UpdateImplIvNS1_9GhashImplEEEvPT0_PKvm"), gbl = find(CR "9GhashImpl20ProcessBlocksGenericEPKhi");
+    SarGuestFn mul = sdkcrypto_fn(sdkcrypto_count());
+    CHECK(gup && gbl && mul);
+    if (gup && gbl && mul) {
+        uint8_t h[16], ct[16], lens[16] = {0}, want[16], rev[16];
+        hex(h, "66e94bd4ef8a2c3b884cfa59ca342b2e");
+        hex(ct, "0388dace60b6a392f328c2b971b2fe78");
+        hex(want, "f38cbb1ad69223dcc3457ae5b6b0f885");
+        lens[15] = 0x80;
+        for (int pass = 0; pass < 2; pass++) {
+            _Alignas(16) uint8_t g[0x140] = {0};
+            for (int i = 0; i < 16; i++) g[0x20 + i] = h[15 - i];   // the SDK keeps H and the hash byte-reversed
+            if (!pass) {
+                run5(gup, P(g), P(ct), 5, 0, 0);          // in pieces: a partial block, its rest, a whole block
+                run5(gup, P(g), P(ct + 5), 11, 0, 0);
+                run5(gup, P(g), P(lens), 16, 0, 0);
+            } else {
+                uint8_t both[32];
+                memcpy(both, ct, 16); memcpy(both + 16, lens, 16);
+                run5(gbl, P(g), P(both), 2, 0, 0);
+            }
+            for (int i = 0; i < 16; i++) rev[i] = g[15 - i];
+            CHECK(!memcmp(rev, want, 16));
+            uint64_t held; memcpy(&held, g + 0x130, 8);
+            CHECK(held == 0);
+        }
+        // the sdk's multiply takes vector registers: v0 = v0 * v1, where the runtime's CPU state keeps them (byte 352)
+        _Alignas(16) uint8_t cpu[352 + 512] = {0};
+        for (int i = 0; i < 16; i++) cpu[352 + i] = h[15 - i];
+        cpu[352 + 16 + 15] = 0x80;   // the field's 1
+        mul((SarCpu *)(void *)cpu);
+        for (int i = 0; i < 16; i++) rev[i] = cpu[352 + 15 - i];
+        CHECK(!memcmp(rev, h, 16));
+    }
+    // XTS-AES-128, IEEE 1619 vector 1 (keys and data all zero): the last block is held back and comes out with the
+    // next call, through the object's block function
+    SarGuestFn xts = find(CR "11XtsModeImpl13ProcessBlocksINS0_12AesEncryptorILm16EEEEEmPhPKhi");
+    g_enc128 = find("_ZNK2nn6crypto6detail7AesImplILm16EE12EncryptBlockEPvmPKvm");
+    SarGuestFn mac = find(CR "10CbcMacImpl6UpdateINS0_12AesEncryptorILm16EEEEEvPKvm");
+    CHECK(xts && g_enc128 && mac);
+    if (xts && g_enc128 && mac && init && cbce) {
+        uint8_t zero[48] = {0}, ct[48] = {0};
+        _Alignas(8) uint8_t x[0x50] = {0};
+        uint64_t encp = P(enc), fn = P(block_enc128);
+        run5(init, P(enc), P(zero), 16, 1, 0);
+        hex(x + 0x10, "66e94bd4ef8a2c3b884cfa59ca342b2e");   // the tweak: E(key 2, sector 0)
+        memcpy(x + 0x38, &encp, 8); memcpy(x + 0x40, &fn, 8);
+        SarCpu c = {0};
+        c.x[0] = P(x); c.x[1] = P(ct); c.x[2] = P(zero); c.x[3] = 2;
+        xts(&c);
+        CHECK(c.x[0] == 16 && is_hex(ct, "917cf69ebd68b2ec9b9fe9a3eadda692") && x[0x48] == 2);
+        memset(&c, 0, sizeof c);
+        c.x[0] = P(x); c.x[1] = P(ct + 16); c.x[2] = P(zero); c.x[3] = 1;
+        xts(&c);
+        CHECK(c.x[0] == 16 && is_hex(ct + 16, "cd43d2f59598ed858c02c2652fbf922e"));
+        // CBC-MAC: after two blocks and a tail, the MAC holds E(block 0) and the second block waits; the tail then
+        // pushes it through the block function
+        _Alignas(8) uint8_t m[0x38] = {0};
+        uint8_t data[40], want[32], ivz[16] = {0};
+        for (int i = 0; i < 40; i++) data[i] = (uint8_t)(i * 7 + 1);
+        run5(init, P(enc), P(k38), 16, 1, 0);
+        memcpy(m + 0x28, &encp, 8); memcpy(m + 0x30, &fn, 8);
+        run5(mac, P(m), P(data), 32, 0, 0);
+        run5(cbce, P(want), P(ivz), P(data), 2, P(enc));
+        uint64_t held; memcpy(&held, m + 0x20, 8);
+        CHECK(!memcmp(m, want, 16) && held == 16 && !memcmp(m + 0x10, data + 16, 16));
+        run5(mac, P(m), P(data + 32), 8, 0, 0);
+        memcpy(&held, m + 0x20, 8);
+        CHECK(!memcmp(m, want + 16, 16) && held == 8 && !memcmp(m + 0x10, data + 32, 8));
+    }
+}
+
 int main(int argc, char **argv) {
     snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
+    g_hooks_path = argc > 2 ? argv[2] : NULL;
     test_hostmap();
     test_trace_mode();
     test_trace_net();
     test_online_mode();
     test_online_slot2();
     test_online_without_ca();
-    test_online_net_refused();
     test_other_game_version();
     test_features();
     test_seat();
     test_old_runtime();
+    test_crypto();
     sfmp_log_close();
     printf("test_plugin: %d checks, %d failures\n", checks, failures);
     return failures != 0;

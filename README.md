@@ -26,7 +26,7 @@ Full picture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | `mode` | What the mod does |
 | --- | --- |
 | `off` | nothing |
-| `trace` (today's default) | the debug hook: every network call of the game is logged to `mods/starfoxmp/starfoxmp.log` and passed on unchanged. `net=1` also turns the runtime's network on |
+| `trace` (today's default) | the debug hook: every network call of the game is logged to `mods/starfoxmp/starfoxmp.log` and passed on unchanged. `net=1` also turns the mod's network on (the host's sockets) |
 | `online` | the game's online services go to the server in `server` (host or `host:port`, default `127.0.0.1:8905`), trusting `ca` (default `mods/starfoxmp/lobby-ca.pem`), as player `name` |
 
 Settings live in SpaceAnimalsRecomp's `mod-settings/starfoxmp.ini`. For development, `SFMP_MODE`, `SFMP_NET`,

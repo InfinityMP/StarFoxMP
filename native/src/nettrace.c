@@ -6,8 +6,8 @@
 // (x0) and the caller (x30) are always shown. This is how the game's online start-up is mapped live: which names it
 // resolves (the NPLN tenant), where it connects, which CA ids it asks for, which errors it would show.
 //
-// In online mode, online.c owns some of these names (its overrides answer instead of the SDK); they are skipped here
-// and online.c logs them itself.
+// In online mode, online.c owns some of these names (its overrides answer instead of the SDK), and netsock.c owns the
+// socket and nifm ones whenever the mod's network is on; they are skipped here and logged by their owner.
 #include "sfmp.h"
 
 #include <stdatomic.h>
@@ -251,13 +251,13 @@ int online_claims(const char *name);
 int nettrace_install(void) {
     int n = 0, skipped = 0;
     for (int i = 0; i < N_ENTRIES; i++) {
-        if (g_cfg.mode == SFMP_ONLINE && online_claims(kEntries[i].name)) { skipped++; continue; }
+        if ((g_cfg.mode == SFMP_ONLINE && online_claims(kEntries[i].name)) || netsock_claims(kEntries[i].name)) { skipped++; continue; }
         g_installed[i] = g_api->override_symbol(kEntries[i].name, kGates[i]);
         if (g_installed[i]) n++;
         else sfmp_trace("nettrace: %s not overridden (the runtime refused it)", kEntries[i].name);
     }
     sfmp_log("nettrace: %d of %d SDK calls traced%s", n, N_ENTRIES - skipped,
-             skipped ? " (the rest answered by the online mode)" : "");
+             skipped ? " (the rest answered by the mod)" : "");
     return n;
 }
 

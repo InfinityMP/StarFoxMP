@@ -2,9 +2,8 @@
 # into its build (docs/PLUGIN-ABI.md, "Build-time hooks"); a change asks the player to rebuild.
 # Format: <module> <exported symbol> | <module> 0x<offset from the module base>.
 #
-# Version 0.1 needs none: every override is an nn:: SDK name, and main reaches the SDK through the PLT, which the
-# dispatch always sees. Game functions (the error post, the frame tick, vonline) will be listed here when the mod
-# hooks them, with the address in docs/RE-STARFOX-2.0.0.md.
+# Overrides of nn:: SDK names that main calls need no line here: main reaches the SDK through the PLT, which the
+# dispatch always sees. A line is needed when the caller is in the same module as the function.
 
 # The game's vlog writer (FUN_710f7bf280, game 2.0.0): its "note:" lines below level 3 never reach the lm log; debug
 # mode writes the online channels to the mod's log (online.c ov_game_log).
@@ -13,3 +12,40 @@ main 0xb7bf280
 # The game's cvar read (FUN_710f6ac800, game 2.0.0): the mod answers net.use_netgameflow true, without which the game
 # never builds the netgameflow object that creates the online party lobby (online.c ov_cvar_get).
 main 0xb6ac800
+
+# nn::crypto's functions made of AArch64 crypto instructions (AES, SHA-1, SHA-256, PMULL), which the recompiler does
+# not translate: the mod replaces each one whole (sdkcrypto.c). Their callers are the sdk's own nn::crypto classes,
+# by direct calls. Every function of the game's modules that holds such an instruction is here (28, all in the sdk;
+# main has none); the last one has no name (the GHASH multiply, sdk 0x7140017c90 in game 2.0.0).
+sdk _ZN2nn6crypto6detail7AesImplILm16EE10InitializeEPKvmb
+sdk _ZN2nn6crypto6detail7AesImplILm24EE10InitializeEPKvmb
+sdk _ZN2nn6crypto6detail7AesImplILm32EE10InitializeEPKvmb
+sdk _ZNK2nn6crypto6detail7AesImplILm16EE12EncryptBlockEPvmPKvm
+sdk _ZNK2nn6crypto6detail7AesImplILm16EE12DecryptBlockEPvmPKvm
+sdk _ZNK2nn6crypto6detail7AesImplILm24EE12EncryptBlockEPvmPKvm
+sdk _ZNK2nn6crypto6detail7AesImplILm24EE12DecryptBlockEPvmPKvm
+sdk _ZNK2nn6crypto6detail7AesImplILm32EE12EncryptBlockEPvmPKvm
+sdk _ZNK2nn6crypto6detail7AesImplILm32EE12DecryptBlockEPvmPKvm
+sdk _ZN2nn6crypto6detail10CbcMacImpl6UpdateINS0_12AesEncryptorILm16EEEEEvPKvm
+sdk _ZN2nn6crypto6detail10CbcMacImpl13ProcessBlocksINS0_12AesEncryptorILm16EEEEEvPKvi
+sdk _ZN2nn6crypto6detail11CbcModeImplINS0_12AesEncryptorILm16EEEE13EncryptBlocksEPhS6_PKhiPKS4_
+sdk _ZN2nn6crypto6detail11CbcModeImplINS0_12AesDecryptorILm16EEEE13DecryptBlocksEPhS6_PKhiPKS4_
+sdk _ZN2nn6crypto6detail11CtrModeImplINS0_12AesEncryptorILm16EEEE13ProcessBlocksEPhPKhi
+sdk _ZN2nn6crypto6detail11XtsModeImpl13ProcessBlocksINS0_12AesEncryptorILm16EEEEEmPhPKhi
+sdk _ZN2nn6crypto6detail11XtsModeImpl13ProcessBlocksINS0_12AesDecryptorILm16EEEEEmPhPKhi
+sdk _ZN2nn6crypto6detail8Sha1Impl12ProcessBlockEPKh
+sdk _ZN2nn6crypto6detail8Sha1Impl13ProcessBlocksEPKhi
+sdk _ZN2nn6crypto6detail8Sha1Impl6UpdateEPKvm
+sdk _ZN2nn6crypto6detail8Sha1Impl7GetHashEPvm
+sdk _ZN2nn6crypto6detail8Sha1Impl16ProcessLastBlockEv
+sdk _ZN2nn6crypto6detail10Sha256Impl6UpdateEPKvm
+sdk _ZN2nn6crypto6detail10Sha256Impl13ProcessBlocksEPKhm
+sdk _ZN2nn6crypto6detail10Sha256Impl7GetHashEPvm
+sdk _ZN2nn6crypto6detail10Sha256Impl16ProcessLastBlockEv
+sdk _ZN2nn6crypto6detail10UpdateImplIvNS1_9GhashImplEEEvPT0_PKvm
+sdk _ZN2nn6crypto6detail9GhashImpl20ProcessBlocksGenericEPKhi
+sdk 0x17c90
+
+# nn::os::SwitchToFiber: the mod answers SwitchToFiber(0) (fiber.c). nn::async calls it from inside the sdk; the
+# runtime's own hooks file lists it too.
+sdk _ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE

@@ -19,15 +19,15 @@
 // What the plugin does this run (setting "mode", env SFMP_MODE):
 //   off     loaded, nothing installed: the game runs as without the mod
 //   trace   the debug hook: every network-relevant SDK call is logged and passed on unchanged (nettrace.c).
-//           With net=1 the runtime's real network is turned on too, so the game's online start-up can be watched
-//           going as far as it gets against the real internet's DNS (names of the console maker's servers are
-//           still never resolved: hostmap.c refuses them in every mode)
+//           With net=1 the mod's network is on too (netsock.c), so the game's online start-up can be watched going
+//           as far as it gets (names of the console maker's servers are never resolved: hostmap.c refuses them in
+//           every mode)
 //   online  the game's online services go to an StarFoxMP lobby (online.c), and trace's logging stays on for errors
 typedef enum { SFMP_OFF = 0, SFMP_TRACE = 1, SFMP_ONLINE = 2 } SfmpMode;
 
 typedef struct SfmpConfig {
     SfmpMode mode;
-    int net;                // trace: turn the runtime's network on (online always does)
+    int net;                // trace: the mod's network on (netsock.c; online always has it)
     int verbose;            // log every traced call (else the first few of each name, then every 256th)
     char server[256];       // the lobby: host or IP the game's NPLN names are sent to
     int server_auto;        // server = auto: the server browser picks the nearest listed server (features.c)
@@ -64,6 +64,17 @@ uint64_t sfmp_sym(const char *name);
 int nettrace_install(void);
 // online.c: the redirection to a lobby (online mode). Returns how many overrides, -1 when it cannot go online.
 int online_install(void);
+// Where the game's NPLN names go, for netsock.c's resolver: 1 with the lobby's host and port (and the lobby is then
+// fixed: online_set_lobby refuses from there on), 0 when there is none.
+int online_lobby(char *host, size_t host_cap, char *port, size_t port_cap);
+// netsock.c: the game's sockets and nifm on the host (online mode; trace mode with net = 1). Returns how many
+// functions it answers, -1 when the host's sockets do not start.
+int netsock_install(void);
+int netsock_claims(const char *name);   // 1: netsock.c answers this name (nettrace.c leaves it alone)
+// sdkcrypto.c: the SDK's nn::crypto functions made of AES / SHA / PMULL instructions, which the runtime cannot run
+int sdkcrypto_install(void);
+// fiber.c: nn::os::SwitchToFiber(0)
+int fiber_install(void);
 // Point the NPLN names at another lobby (port 0: keep it). 1 done; 0 once the game has looked a name up (too late).
 int online_set_lobby(const char *host, uint16_t port);
 // features.c: debug mode, server browser, updates, bug report, Discord (settings-driven until the ui extension)
