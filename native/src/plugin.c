@@ -20,7 +20,7 @@ static void on_loaded(void *user) {
 static void on_exit_cb(void *user) {
     (void)user;
     sfmp_log("game exiting");
-    if (g_cfg.mode == SFMP_ONLINE) seat_stop();   // the seat given back
+    if (g_cfg.mode == SFMP_ONLINE) { invite_stop(); seat_stop(); }   // the seat given back
     if (g_cfg.mode != SFMP_OFF) features_exit();
     sfmp_log_close();
 }
@@ -60,7 +60,7 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     api->on_game_loaded(on_loaded, NULL);
     if (HAS(on_exit)) api->on_exit(on_exit_cb, NULL);
     features_start();
-    if (g_cfg.mode == SFMP_ONLINE) seat_start();   // the gamertag's seat: the ticket the game signs in with
+    if (g_cfg.mode == SFMP_ONLINE && seat_start()) invite_start();   // the gamertag's seat: the ticket the game signs in with
     autopilot_install();
     return 0;
 }

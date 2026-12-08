@@ -748,6 +748,29 @@ static void test_old_runtime(void) {
 int seat_start(void);
 int seat_ticket_wait(int ms);
 void seat_stop(void);
+static int g_inv_n;
+static char g_inv_from[32];
+static unsigned char g_inv_data[8];
+static size_t g_inv_len;
+static void inv_each(const char *from, const unsigned char *data, size_t len) {
+    g_inv_n++;
+    snprintf(g_inv_from, sizeof g_inv_from, "%s", from);
+    g_inv_len = len < sizeof g_inv_data ? len : sizeof g_inv_data;
+    memcpy(g_inv_data, data, g_inv_len);
+}
+static void test_invite_parse(void) {
+    g_inv_n = 0;
+    CHECK(invite_parse("{\"invites\":[]}", inv_each) == 0);
+    CHECK(invite_parse("{\"invites\":[{\"from\":\"FoxMcCloud\",\"data\":\"0a0bFF\",\"at\":5}]}", inv_each) == 1);
+    CHECK(g_inv_n == 1 && !strcmp(g_inv_from, "FoxMcCloud"));
+    CHECK(g_inv_len == 3 && g_inv_data[0] == 0x0a && g_inv_data[1] == 0x0b && g_inv_data[2] == 0xff);
+    CHECK(invite_parse("{\"invites\":[{\"from\":\"A\",\"data\":\"zz\"},{\"from\":\"Bee\",\"data\":\"01\"}]}", inv_each) == 1);
+    CHECK(!strcmp(g_inv_from, "Bee"));
+    // the queue: send is the outgoing side; pop on an empty queue gives nothing
+    unsigned char out[4];
+    CHECK(!invite_pending() && invite_pop(out, sizeof out) == 0);
+}
+
 static void test_seat(void) {
     reset();
     CHECK(seat_start() == 0);
@@ -1003,6 +1026,7 @@ int main(int argc, char **argv) {
     test_other_game_version();
     test_features();
     test_seat();
+    test_invite_parse();
     test_old_runtime();
     test_crypto();
     sfmp_log_close();
