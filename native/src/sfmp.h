@@ -95,6 +95,7 @@ int online_install(void);
 // Where the game's NPLN names go, for netsock.c's resolver: 1 with the lobby's host and port (and the lobby is then
 // fixed: online_set_lobby refuses from there on), 0 when there is none.
 int online_lobby(char *host, size_t host_cap, char *port, size_t port_cap);
+int online_lobby_fixed(void);   // 1 once the game looked an NPLN name up: the lobby cannot change in this run
 // netsock.c: the game's sockets and nifm on the host (online mode; trace mode with net = 1). Returns how many
 // functions it answers, -1 when the host's sockets do not start.
 int netsock_install(void);
@@ -121,6 +122,9 @@ void autopilot_install(void);
 int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)
 int seat_ticket_wait(int ms);      // 1 once the seat's ticket is in g_cfg.ticket; 0 at once without a seat server
 void seat_stop(void);
+// The account in the settings changed: the seat starts again with it while the game has not signed in. 1: this run
+// plays as the settings say; 0: the change is the next start's. Waits for the seat's thread: never the UI thread.
+int seat_apply(void);
 int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap);   // 1 once seated
 int seat_gamertag(char *out, size_t cap);   // 1 and the gamertag when the account has one (a seat server and pin_name)
 enum { SEAT_NONE, SEAT_WAITING, SEAT_SEATED, SEAT_REFUSED };

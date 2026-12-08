@@ -5,6 +5,7 @@
 //   python native/build_plugin.py --test
 #include "../src/sfmp.h"
 #include "../src/sar_ui.h"
+#include "online/core.h"
 #include "plat.h"
 
 #include <stdarg.h>
@@ -33,7 +34,7 @@ const char *chat_name(int i);
 enum { MAX_OV = 256 };
 static struct { char name[256]; SarGuestFn fn; } g_ov[MAX_OV];
 static int g_nov;
-static char g_settings[48][2][512];
+static char g_settings[96][2][512];
 static int g_nsettings;
 static SarGuestFn g_original;   // what call_original runs in this test
 static void (*g_loaded_cb[8])(void *);
@@ -1305,6 +1306,8 @@ static struct { int sections, texts, busy, toggles, choices, text_rows, actions,
 static char g_text[16384];
 static const char *g_press, *g_type_id, *g_type_text, *g_choose_id;
 static int g_choose;
+static int g_answer = -1;   // what the player answers a page's question: -1 dismissed, 1 the first answer
+static char g_asked[64];    // the id of the question a build asked
 
 static int fu_page(void *ctx, const SarUiPage *p) {
     (void)ctx;
@@ -1350,6 +1353,7 @@ static int pressed(const char *id) { return g_press && !strcmp(g_press, id); }
 static void fb_section(const SarUiBuilder *b, const char *t) { (void)b; g_built.sections++; keep(t); }
 static void fb_text(const SarUiBuilder *b, uint32_t tone, const char *t) { (void)b; (void)tone; g_built.texts++; keep(t); }
 static void fb_busy(const SarUiBuilder *b, const char *t) { (void)b; g_built.busy++; keep(t); }
+static void fb_disabled(const SarUiBuilder *b, int on) { (void)b; (void)on; }
 static int fb_row_toggle(const SarUiBuilder *b, const char *id, const char *label, const char *desc, int *on) {
     (void)b; (void)label; (void)desc;
     g_built.toggles++;
@@ -1394,7 +1398,7 @@ static int fb_card(const SarUiBuilder *b, const char *id, const char *title, con
     keep(title); keep(text);
     return pressed(id);
 }
-static void fb_list_begin(const SarUiBuilder *b, const char *id, const char *empty) { (void)b; (void)id; (void)empty; g_built.lists++; }
+static void fb_list_begin(const SarUiBuilder *b, const char *id, const char *empty) { (void)b; (void)id; g_built.lists++; keep(empty); }
 static int fb_list_item(const SarUiBuilder *b, const char *id, const char *title, const char *detail, const SarUiIcon *icon,
                         int32_t badge, const char *const *actions, int n) {
     (void)b; (void)detail; (void)icon; (void)badge; (void)actions; (void)n;
@@ -1408,26 +1412,29 @@ static int fb_list_item2(const SarUiBuilder *b, const SarUiListItem *it) {
 static void fb_list_end(const SarUiBuilder *b) { (void)b; }
 static int fb_ask(const SarUiBuilder *b, const char *id, const char *title, const char *text, const char *const *answers, int n,
                   uint32_t style) {
-    (void)b; (void)id; (void)title; (void)text; (void)answers; (void)n; (void)style;
-    return -1;
+    (void)b; (void)answers; (void)n; (void)style;
+    snprintf(g_asked, sizeof g_asked, "%s", id);
+    keep(title); keep(text);
+    return g_answer;
 }
 
 // One build of the page's entry `id`, as the runtime does each frame; what the player did is used up by it.
 static void ui_build(const char *id, int opened) {
     SarUiBuilder b = {0};
     b.size = sizeof b; b.host = SAR_UI_HOST_GAME; b.scale = 1; b.opened = opened; b.language = "en";
-    b.section = fb_section; b.text = fb_text; b.busy = fb_busy;
+    b.section = fb_section; b.text = fb_text; b.busy = fb_busy; b.disabled = fb_disabled;
     b.row_toggle = fb_row_toggle; b.row_choice = fb_row_choice; b.row_text = fb_row_text; b.row_text2 = fb_row_text2;
     b.row_action = fb_row_action; b.button = fb_button; b.card = fb_card;
     b.list_begin = fb_list_begin; b.list_item = fb_list_item; b.list_item2 = fb_list_item2; b.list_end = fb_list_end;
     b.ask = fb_ask;
     memset(&g_built, 0, sizeof g_built);
-    g_text[0] = 0;
+    g_text[0] = g_asked[0] = 0;
     int found = 0;
     for (int i = 0; i < g_nnav; i++)
         if (!strcmp(g_nav[i].id, id)) { found = 1; g_nav[i].build(&b, g_nav[i].user); }
     CHECK(found);
     g_press = g_type_id = g_type_text = g_choose_id = NULL;
+    g_answer = -1;
 }
 
 static void ui_reset(void) {
@@ -1457,13 +1464,13 @@ static void test_ui(void) {
 #else
     setenv("SFMP_UPDATE_API", "http://127.0.0.1:9", 1);
 #endif
-    // a first start: the page, its five sections, the tab; and the Discord question
+    // a first start: the page, its seven sections, the tab; and the Discord question
     ui_reset();
     g_nsettings = 0;
     set("update", "off");
     set("mode", "trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_npages == 1 && !strcmp(g_page_id, "options") && g_nnav == 5);
+    CHECK(g_npages == 1 && !strcmp(g_page_id, "options") && g_nnav == 7);
     CHECK(g_ntabs == 1 && !strcmp(g_tab_page, "options") && g_nhome == 1 && g_ui_close != NULL);
     CHECK(g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
     CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
@@ -1473,39 +1480,27 @@ static void test_ui(void) {
         g_ask_cb(NULL, "discord", 0);
         CHECK(strstr(g_opened_url, "discord.gg/CE4yubxBR4") != NULL);
     }
-    static const char *const kEntries[] = {"online", "debug", "bug", "updates", "community"};
-    for (int i = 0; i < 5; i++) {
+    static const char *const kEntries[] = {"online", "servers", "profile", "debug", "bug", "updates", "community"};
+    for (int i = 0; i < 7; i++) {
         ui_build(kEntries[i], 1);
         CHECK(g_built.sections >= 1 && g_built.texts + g_built.busy >= 1);
     }
 
-    // Online: the state, the account's rows, the server list, friends
+    // Online: the state, online play, friends
     ui_build("online", 1);
     CHECK(strstr(g_text, "Online play is off") != NULL);
-    CHECK(g_built.sections == 3 && g_built.text_rows == 5 && g_built.lists == 1 && g_built.toggles == 2);
-    g_type_id = "online.tag"; g_type_text = "FoxMcCloud";
-    ui_build("online", 0);
-    CHECK(setting_is("pin_name", "FoxMcCloud") && setting_is("pin", ""));
-    g_type_id = "online.tag"; g_type_text = "x";       // no gamertag: refused, the setting stays
-    ui_build("online", 0);
-    CHECK(setting_is("pin_name", "FoxMcCloud") && strstr(g_text, "3 to 16") != NULL);
-    g_type_id = "online.pin"; g_type_text = "123456";
-    ui_build("online", 0);
-    CHECK(setting_is("pin", "123456"));
+    CHECK(g_built.sections == 2 && g_built.text_rows == 1 && g_built.lists == 0 && g_built.toggles == 1);
     g_press = "online.mode";
     ui_build("online", 0);
     CHECK(setting_is("mode", "online"));
+    g_press = "online.mode";
+    ui_build("online", 0);
+    CHECK(setting_is("mode", "trace"));
     g_type_id = "friend.name"; g_type_text = "Falco";
     ui_build("online", 0);
     g_press = "friend.add";                             // no account runs in this test: said, nothing queued
     ui_build("online", 0);
     CHECK(strstr(g_text, "Friends need an account") != NULL && seat_friend_add("Falco") == 0);
-    g_type_id = "servers.addr"; g_type_text = "http://127.0.0.1:9";   // nothing listens there
-    ui_build("online", 0);
-    g_press = "servers.check";
-    ui_build("online", 0);
-    ui_build("online", 0);
-    CHECK(strstr(g_text, "Asking the server") != NULL || strstr(g_text, "did not answer") != NULL);
 
     // Debug mode: the setting and the trace's volume, at once, both ways
     g_press = "debug.on";
@@ -1583,13 +1578,258 @@ static void test_ui(void) {
     set("update", "off");
     set("mode", "trace");
     g_ui_fake.size = offsetof(SarUiApi, data_dir);
-    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 1 && g_nnav == 5 && g_nasked == 0);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 1 && g_nnav == 7 && g_nasked == 0);
     CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
     g_notice[0] = 0;
     g_press = "community.discord";
     ui_build("community", 1);
     CHECK(g_opened_url[0] == 0 && strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
     if (g_ui_close) g_ui_close(NULL);
+}
+
+// ---- ui_online.c: Servers and Profile, against a fake seat server (the mod core's tests/fake_seat.py) ------------------
+static OnlineSnapshot snap(void) {
+    OnlineSnapshot s;
+    online_core_snapshot(&s);
+    return s;
+}
+// Builds the entry until the text has `want` (the worker answers meanwhile); 0 after 20 s.
+static int ui_until(const char *entry, const char *want) {
+    for (int i = 0; i < 400; i++) {
+        ui_build(entry, 0);
+        if (strstr(g_text, want)) return 1;
+        usleep(50000);
+    }
+    fprintf(stderr, "no \"%s\" in\n%s\n", want, g_text);
+    return 0;
+}
+// A press on the profile's entry that asks the server: built again once the account's action ended.
+static void profile_act(const char *id) {
+    uint32_t seq = snap().acct.seq;
+    g_press = id;
+    ui_build("profile", 0);
+    for (int i = 0; i < 600 && (snap().acct.seq == seq || snap().acct.busy); i++) usleep(50000);
+    ui_build("profile", 0);
+}
+static int has_digits(const char *text, const char *six) { return six[0] && strstr(text, six) != NULL; }
+
+static void test_ui_online(const char *seat_url) {
+    char pin[16] = "", line[300];
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("discord_shown", "1");
+    set("mode", "trace");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 7);
+
+    // Servers: the provider (one today), no server, and no directory of the provider's to read
+    ui_build("servers", 1);
+    CHECK(strstr(g_text, "Choose your provider") != NULL && g_built.choices == 1 && g_built.lists == 1);
+    CHECK(strstr(g_text, "No server chosen: you play offline.") != NULL);
+    CHECK(ui_until("servers", "StarFoxMP has no directory of its servers yet"));
+    g_choose_id = "srv.provider"; g_choose = 0;         // the same provider again: nothing changes
+    ui_build("servers", 0);
+    CHECK(strstr(g_text, "start the game again") == NULL && strstr(g_text, "No server chosen") != NULL);
+    g_type_id = "srv.directory"; g_type_text = "http://example.com/";   // plain http on the internet: never asked
+    ui_build("servers", 0);
+    CHECK(strstr(g_text, "That address cannot be used") != NULL);
+    g_type_id = "srv.directory"; g_type_text = "";
+    ui_build("servers", 0);
+    // Profile: nothing to register on yet
+    CHECK(ui_until("profile", "Choose a server first"));
+    g_type_id = "profile.name"; g_type_text = "x";       // no gamertag: said at once, nothing asked
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(strstr(g_text, "3-16 letters") != NULL);
+    g_press = "profile.register";
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(strstr(g_text, "3-16 letters") != NULL && snap().acct.seq == 0);
+
+    // a server by its address: asked who it is, then used; choosing one is choosing to play online
+    g_type_id = "srv.address"; g_type_text = "http://127.0.0.1:9";   // nothing listens there
+    ui_build("servers", 0);
+    CHECK(ui_until("servers", "Nothing answered at that address."));
+    CHECK(strstr(g_text, "Use this server") == NULL);
+    if (!seat_url) {
+        if (g_ui_close) g_ui_close(NULL);
+        if (g_exit_cb) g_exit_cb(g_exit_user);
+        sfmp_log_open();
+        return;
+    }
+    g_type_id = "srv.address"; g_type_text = seat_url;
+    ui_build("servers", 0);
+    CHECK(ui_until("servers", "Use this server") && strstr(g_text, "This is a StarFoxMP server.") != NULL);
+    g_press = "srv.use_typed";
+    ui_build("servers", 0);
+    snprintf(line, sizeof line, "Playing on: %s", seat_url + 7);
+    CHECK(ui_until("servers", line));
+    CHECK(setting_is("seat", seat_url) && setting_is("server", seat_url) && setting_is("mode", "online"));
+    CHECK(strstr(g_text, "Online play is on from the next start") != NULL && strstr(g_text, "Disconnect") != NULL);
+
+    // Profile: a gamertag that is someone's asks for its PIN; a wrong one saves nothing
+    ui_build("profile", 1);
+    CHECK(ui_until("profile", "Register a gamertag to play."));
+    snprintf(line, sizeof line, "It will be registered on %s.", seat_url + 7);
+    CHECK(strstr(g_text, line) != NULL && g_built.text_rows == 1);
+    g_type_id = "profile.name"; g_type_text = "Rafa";
+    ui_build("profile", 0);
+    profile_act("profile.register");
+    CHECK(strstr(g_text, "That gamertag is registered. If it's yours, enter its PIN.") != NULL && g_built.text_rows == 2);
+    CHECK(!setting_is("pin_name", "Rafa"));
+    g_type_id = "profile.pin_entry"; g_type_text = "000000";
+    ui_build("profile", 0);
+    profile_act("profile.use");
+    CHECK(strstr(g_text, "Wrong PIN for this gamertag.") != NULL && !setting_is("pin_name", "Rafa"));
+
+    // a new gamertag: registered at once, and its PIN on the page until the player has it; never in the log
+    g_type_id = "profile.name"; g_type_text = "FoxMcCloud";
+    ui_build("profile", 0);
+    CHECK(g_built.text_rows == 1);                       // another name: the PIN's row is gone
+    g_notice[0] = 0;
+    profile_act("profile.register");
+    fk_setting_get("pin", pin, sizeof pin);
+    CHECK(strlen(pin) == 6 && setting_is("pin_name", "FoxMcCloud"));
+    CHECK(strstr(g_text, "FoxMcCloud is registered on") != NULL && strstr(g_text, "a new gamertag was created") != NULL);
+    snprintf(line, sizeof line, "Your PIN: %s", pin);
+    CHECK(strstr(g_text, line) != NULL && strstr(g_text, "I Wrote It Down") != NULL && strstr(g_text, "Registered on") != NULL);
+    CHECK(!has_digits(g_notice, pin));
+    ui_build("profile", 1);                              // leaving the page and coming back: still there
+    CHECK(strstr(g_text, line) != NULL);
+    g_press = "profile.pin_ok";
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(!has_digits(g_text, pin) && strstr(g_text, "I Wrote It Down") == NULL);
+    ui_build("profile", 1);
+    CHECK(!has_digits(g_text, pin));                     // and not shown again
+    ui_build("online", 1);
+    ui_build("servers", 1);
+    CHECK(!has_digits(g_text, pin));
+    {
+        static char log[1 << 20];
+        char path[600];
+        snprintf(path, sizeof path, "%s/starfoxmp.log", g_mod_dir);
+        FILE *f = fopen(path, "rb");   // (the mod has it open, and writes each line through)
+        long n = f ? (long)fread(log, 1, sizeof log - 1, f) : 0;
+        if (f) fclose(f);
+        log[n > 0 ? n : 0] = 0;
+        CHECK(n > 0 && strstr(log, "account: registered FoxMcCloud") != NULL && !has_digits(log, pin));
+    }
+    // online play is off in this run (the mode was trace at its start): the page says when the profile counts
+    CHECK(ui_until("profile", "Online play is off"));
+
+    // the check, the consent, another gamertag kept, signing out with its question
+    profile_act("profile.check");
+    CHECK(strstr(g_text, "Signed in as FoxMcCloud.") != NULL);
+    profile_act("profile.consent");
+    CHECK(setting_is("consent18", "1") && strstr(g_text, "Your consent is stored on the server.") != NULL);
+    g_press = "profile.change";
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(strstr(g_text, "Nothing changes until you press Register or Use.") != NULL && strstr(g_text, "Register") != NULL);
+    g_press = "profile.have_pin";
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(g_built.text_rows == 2 && strstr(g_text, "Use") != NULL);
+    g_press = "profile.keep";
+    ui_build("profile", 0);
+    ui_build("profile", 0);
+    CHECK(strstr(g_text, "Registered on") != NULL && setting_is("pin_name", "FoxMcCloud"));
+    g_press = "profile.sign_out";
+    ui_build("profile", 0);
+    ui_build("profile", 0);                              // the question, dismissed: nothing happens
+    CHECK(!strcmp(g_asked, "profile.sign_out_yes") && strstr(g_text, "Sign out on this device?") != NULL);
+    ui_build("profile", 0);
+    CHECK(g_asked[0] == 0 && setting_is("pin_name", "FoxMcCloud"));
+    g_press = "profile.sign_out";
+    ui_build("profile", 0);
+    {
+        uint32_t seq = snap().acct.seq;
+        g_answer = 1;
+        ui_build("profile", 0);
+        for (int i = 0; i < 600 && (snap().acct.seq == seq || snap().acct.busy); i++) usleep(50000);
+    }
+    ui_build("profile", 0);
+    CHECK(setting_is("pin_name", "") && setting_is("pin", "") && strstr(g_text, "Signed out on this device.") != NULL);
+
+    // the gamertag again with the PIN the player wrote down; then deleted from the server
+    g_type_id = "profile.name"; g_type_text = "FoxMcCloud";
+    ui_build("profile", 0);
+    g_press = "profile.have_pin";
+    ui_build("profile", 0);
+    g_type_id = "profile.pin_entry"; g_type_text = pin;
+    ui_build("profile", 0);
+    profile_act("profile.use");
+    CHECK(setting_is("pin_name", "FoxMcCloud") && setting_is("pin", pin) && strstr(g_text, "Signed in as FoxMcCloud.") != NULL);
+    CHECK(!has_digits(g_text, pin));                     // a PIN the player typed is not a new one: never shown
+    g_press = "profile.delete";
+    ui_build("profile", 0);
+    {
+        uint32_t seq = snap().acct.seq;
+        g_answer = 1;
+        ui_build("profile", 0);
+        CHECK(!strcmp(g_asked, "profile.delete_yes"));
+        for (int i = 0; i < 600 && (snap().acct.seq == seq || snap().acct.busy); i++) usleep(50000);
+    }
+    ui_build("profile", 0);
+    CHECK(setting_is("pin_name", "") && strstr(g_text, "Profile deleted.") != NULL);
+
+    // Disconnect: no server, and the profile page asks for one again
+    g_press = "srv.disconnect";
+    ui_build("servers", 1);
+    CHECK(ui_until("servers", "No server chosen"));
+    CHECK(setting_is("seat", "") && setting_is("server", ""));
+    ui_build("profile", 1);
+    CHECK(ui_until("profile", "Choose a server first"));
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+
+    // online play on, a server and a profile in the settings: the seat plays with it, and a change before the game
+    // signs in is this run's (seat.c seat_apply)
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("discord_shown", "1");
+    set("mode", "online");
+    set("seat", seat_url);
+    set("pin_name", "Rafa");
+    set("pin", "222222");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_cfg.mode == SFMP_ONLINE);
+    if (g_cfg.mode == SFMP_ONLINE) {
+        CHECK(ui_until("profile", "This game is signed in with it."));
+        CHECK(ui_until("online", "Seated as Rafa"));
+        g_press = "profile.change";
+        ui_build("profile", 0);
+        g_type_id = "profile.name"; g_type_text = "Luz";
+        ui_build("profile", 0);
+        g_press = "profile.have_pin";
+        ui_build("profile", 0);
+        g_type_id = "profile.pin_entry"; g_type_text = "333333";
+        ui_build("profile", 0);
+        profile_act("profile.use");
+        CHECK(setting_is("pin_name", "Luz") && strstr(g_text, "Signed in as Luz.") != NULL);
+        CHECK(ui_until("online", "Seated as Luz"));
+        CHECK(ui_until("profile", "This game is signed in with it."));
+        // the game signs in: from here the run keeps its account, and the page says so
+        CHECK(seat_ticket_wait(5000) == 1 && g_cfg.ticket[0] != 0);
+        g_press = "profile.change";
+        ui_build("profile", 0);
+        g_type_id = "profile.name"; g_type_text = "Rafa";
+        ui_build("profile", 0);
+        g_press = "profile.have_pin";
+        ui_build("profile", 0);
+        g_type_id = "profile.pin_entry"; g_type_text = "222222";
+        ui_build("profile", 0);
+        profile_act("profile.use");
+        CHECK(setting_is("pin_name", "Rafa"));
+        CHECK(ui_until("profile", "The game signed in already: this takes effect the next time it starts."));
+        ui_build("online", 0);
+        CHECK(strstr(g_text, "Seated as Luz") != NULL);
+    }
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
 }
 
 // ---- prof.c: where a slow frame's time went ---------------------------------------------------------------------------
@@ -1662,6 +1902,10 @@ static void test_prof(void) {
 
 int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
     g_hooks_path = argc > 2 ? argv[2] : NULL;
+    static char seat_url[64];   // the fake seat server (argv[3]: the file with its port); none: that part is skipped
+    char port[16] = "";
+    long port_len = argc > 3 ? plat_read_file(argv[3], port, sizeof port - 1) : 0;
+    if (port_len > 0 && atoi(port) > 0) snprintf(seat_url, sizeof seat_url, "http://127.0.0.1:%d", atoi(port));
     test_hostmap();
     test_trace_mode();
     test_trace_net();
@@ -1674,6 +1918,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     test_other_game_version();
     test_features();
     test_ui();
+    test_ui_online(seat_url[0] ? seat_url : NULL);
     test_seat();
     test_invite_parse();
     test_old_runtime();

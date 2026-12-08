@@ -4,7 +4,9 @@
 //
 //   debug = 1          debug mode: every traced call in the log (verbose), online or not
 //   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
-//   beholder = URL     the directory the browser reads (none otherwise: the mod core's online/servers.h)
+//   beholder = URL     the directory the browser reads (none otherwise: the provider has none yet)
+//   provider = id      who runs the servers (kProviders below; the mod core's online/providers.h)
+//   seat, pin_name, pin, consent18   the account (the mod core's online/account.h; seat.c plays with it)
 //   update = check     (default) look for a newer release at start and say so; install: install it when the game
 //                      closes; off: never look
 //   update_channel = alpha   release candidates too
@@ -13,11 +15,14 @@
 //   Discord: the invitation is shown once, at the first start (setting discord_shown).
 #include "sfmp.h"
 
+#include "online/account.h"
 #include "online/bugreport.h"
 #include "online/core.h"
+#include "online/providers.h"
 #include "online/servers.h"
 #include "online/update.h"
 
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -40,7 +45,34 @@ static void host_log(void *ctx, const char *line) { (void)ctx; sfmp_trace("%s", 
 static int host_get(void *ctx, const char *key, char *out, size_t cap) { (void)ctx; return set_get(key, out, cap); }
 static int host_set(void *ctx, const char *key, const char *value) {
     (void)ctx;
-    return g_api->setting_set && g_api->setting_set(key, value);
+    return g_api->setting_set && g_api->setting_set(key, value ? value : "");   // (the core's NULL: the key removed)
+}
+
+// ---- who runs the servers (online/providers.h). One today; another network would be a second line. The directory
+// its servers are listed by is not decided yet: none, and the player (or a release) names one in `beholder`.
+static const OnlineProvider kProviders[] = {
+    {"starfoxmp", "StarFoxMP", "Community servers: you play with a gamertag and its PIN.", ""},
+};
+
+// ---- the account (online/account.h) and the seat that plays with it (seat.c)
+static void job_seat_apply(void *arg) {
+    (void)arg;
+    seat_apply();
+}
+// servers.c, on the worker, right before it stores the server the player picked: the account follows it (the setting
+// `seat`, and the PIN kept for that server), and so does this run's seat while the game has not signed in.
+static void server_selected(const char *base) {
+    account_server_selected(base);
+    seat_apply();
+}
+// After every change of the core's state: an account action that ended well changed who the player is.
+static void account_changed(void) {
+    static atomic_uint seen;
+    OnlineSnapshot s;
+    online_core_snapshot(&s);
+    if (atomic_exchange(&seen, s.acct.seq) == s.acct.seq || account_failed(s.acct.result)) return;
+    if (s.acct.op == ACCOUNT_OP_CHECK || s.acct.op == ACCOUNT_OP_CONSENT || s.acct.op == ACCOUNT_OP_NONE) return;
+    online_core_post(job_seat_apply, NULL);
 }
 
 // ---- server browser
@@ -104,10 +136,16 @@ void features_start(void) {
     host.log = host_log;
     host.setting_get = host_get;
     host.setting_set = host_set;
+    online_core_set_server_key("seat");   // `server` is the lobby's host here: the account's server is `seat`
+    providers_set(kProviders, (int)(sizeof kProviders / sizeof kProviders[0]));
     g_core = online_core_start(&host);
     sfmp_log("features: online core %s", g_core ? "started" : "not started");
 
     servers_set_dir(g_api->mod_dir);
+    servers_on_selected = server_selected;
+    online_core_on_change(account_changed);
+    providers_load();
+    account_sync();
     if (g_cfg.mode == SFMP_ONLINE && g_cfg.server_auto && g_core) {
         online_core_on_change(servers_changed);
         servers_refresh();

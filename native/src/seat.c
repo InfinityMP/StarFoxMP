@@ -10,11 +10,16 @@
 //   consent18  / SFMP_CONSENT18   "1": the player accepted the server's privacy policy (friends need it)
 //   friend_add / SFMP_FRIEND_ADD  gamertags to befriend, comma-separated: asks them, or accepts their request;
 //                                 cleared once sent
-// Until the mod has pages (the runtime's "ui" extension), these are how a player registers and adds friends.
+// The mod's pages (ui_online.c: Servers and Profile) write the first four through the mod core's account
+// (online/account.h, whose server setting is `seat`); on a runtime without pages they are written by hand.
 //
 // One thread of its own: register if asked, join the seat queue, poll until seated (the ticket and the lobby's
 // address), then keep the seat by polling as the server asks; leave at exit. A seat server that does not answer is
 // asked again, 5 s doubling to 120 s.
+//
+// The account may change until the game signs in (seat_ticket_wait) or looks its lobby up: seat_apply then starts the
+// seat again with what the settings hold. After that the run keeps the account it signed in with, and a change is the
+// next start's.
 #include "sfmp.h"
 #include "seatapi.h"
 #include "plat.h"
@@ -25,9 +30,14 @@
 #include <string.h>
 
 static char g_base[256], g_name[SEATAPI_NAME_MAX + 1], g_pin[SEATAPI_PIN_LEN + 1];
+static PlatLock g_id_lock = PLAT_LOCK_INIT;   // the three above, for the threads that are not the seat's
 static atomic_int g_ready;      // 1 once g_cfg.ticket holds the seat's ticket
 static atomic_int g_stop;
-static PlatThread *g_thread;
+static PlatThread *g_thread;    // under g_life
+static PlatLock g_life = PLAT_LOCK_INIT;      // a start, a stop, seat_apply, and the game saying it signs in now
+static atomic_int g_active;     // the seat's thread was started and not stopped
+static atomic_int g_taken;      // the game asked for its token (seat_ticket_wait): the account is this run's
+static atomic_int g_invites;    // invite.c's thread was started
 static char g_session_id[80], g_session_key[160];
 static atomic_int g_ended;      // the thread gave up (the server refused the gamertag or its PIN)
 static atomic_int g_wake;       // seat_friend_add: friend_add is read again now
@@ -66,7 +76,9 @@ static int register_name(void) {
         say(line, 10);
         return 0;
     }
+    plat_lock(&g_id_lock);
     snprintf(g_pin, sizeof g_pin, "%s", pin);
+    plat_unlock(&g_id_lock);
     if (g_api->setting_set) g_api->setting_set("pin", pin);
     char line[160];
     snprintf(line, sizeof line, "StarFoxMP: %s is your gamertag. Your PIN is %s: keep it to sign in elsewhere.",
@@ -178,22 +190,75 @@ static void seat_thread(void *arg) {
     if (g_session_id[0]) seatapi_leave(g_base, g_session_id, g_session_key);
 }
 
-int seat_start(void) {
-    char seat[256];
+// g_life held and no thread running. quiet: a change from the pages, which say themselves what is missing.
+static int start_locked(int quiet) {
+    char seat[256], base[256], name[SEATAPI_NAME_MAX + 1], pin[SEATAPI_PIN_LEN + 1];
     if (!setting("seat", "SFMP_SEAT", seat, sizeof seat)) return 0;
-    if (!seatapi_base(seat, g_base, sizeof g_base)) { sfmp_log("seat: \"%s\" is no seat server", seat); return 0; }
-    setting("pin_name", "SFMP_PIN_NAME", g_name, sizeof g_name);
-    setting("pin", "SFMP_PIN", g_pin, sizeof g_pin);
-    if (!seatapi_name_ok(g_name)) {
-        say("StarFoxMP: choose a gamertag (pin_name in the mod's settings: 3-16 letters, digits, _ or -)", 10);
+    if (!seatapi_base(seat, base, sizeof base)) { sfmp_log("seat: \"%s\" is no seat server", seat); return 0; }
+    setting("pin_name", "SFMP_PIN_NAME", name, sizeof name);
+    setting("pin", "SFMP_PIN", pin, sizeof pin);
+    if (!seatapi_name_ok(name)) {
+        if (!quiet) say("StarFoxMP: choose a gamertag (StarFoxMP > Profile in the menu: 3-16 letters, digits, _ or -)", 10);
         return 0;
     }
-    if (g_pin[0] && !seatapi_pin_ok(g_pin)) { say("StarFoxMP: the PIN in the mod's settings is not 6 digits", 10); return 0; }
+    if (pin[0] && !seatapi_pin_ok(pin)) {
+        if (!quiet) say("StarFoxMP: the PIN in the mod's settings is not 6 digits", 10);
+        return 0;
+    }
+    plat_lock(&g_id_lock);
+    snprintf(g_base, sizeof g_base, "%s", base);
+    snprintf(g_name, sizeof g_name, "%s", name);
+    snprintf(g_pin, sizeof g_pin, "%s", pin);
+    plat_unlock(&g_id_lock);
+    memset(pin, 0, sizeof pin);
+    g_session_id[0] = g_session_key[0] = 0;
     atomic_store(&g_stop, 0);
     atomic_store(&g_ended, 0);
+    atomic_store(&g_wake, 0);
+    atomic_store(&g_ready, 0);
     g_thread = plat_thread_new(seat_thread, NULL);
+    atomic_store(&g_active, g_thread != NULL);
     sfmp_log("seat: %s on %s%s", g_name, g_base, g_pin[0] ? "" : " (registering)");
     return g_thread != NULL;
+}
+
+static void stop_locked(void) {
+    if (!g_thread) return;
+    atomic_store(&g_stop, 1);
+    plat_thread_join(g_thread);
+    g_thread = NULL;
+    atomic_store(&g_active, 0);
+}
+
+int seat_start(void) {
+    plat_lock(&g_life);
+    stop_locked();
+    atomic_store(&g_taken, 0);
+    int on = start_locked(0);
+    if (on) atomic_store(&g_invites, 1);   // plugin.c starts invite.c after a seat that started
+    plat_unlock(&g_life);
+    return on;
+}
+
+// The account in the settings changed (the pages; called on the online core's worker, never the UI thread: it waits
+// for the seat's thread). While the game has not signed in and has not looked its lobby up, the seat starts again with
+// the new account, or stops when there is none: 1, this run plays as the settings say. 0: the run keeps what it
+// started with (or online play is off) and the change is the next start's.
+int seat_apply(void) {
+    if (g_cfg.mode != SFMP_ONLINE) return 0;
+    plat_lock(&g_life);
+    int open = !atomic_load(&g_taken) && !online_lobby_fixed(), on = 0;
+    if (open) {
+        int ours = atomic_load(&g_ready);
+        stop_locked();
+        if (ours) g_cfg.ticket[0] = 0;   // the seat that was left gave it
+        atomic_store(&g_ready, 0);
+        on = start_locked(1);
+        sfmp_log("seat: the account changed: %s", on ? "the seat starts again with it" : "no account now");
+    }
+    plat_unlock(&g_life);
+    if (on && !atomic_exchange(&g_invites, 1)) invite_start();
+    return open;
 }
 
 // The gamertag the account is known by (1), or none (0: no seat server, or no valid pin_name). Read from the settings
@@ -201,7 +266,12 @@ int seat_start(void) {
 int seat_gamertag(char *out, size_t cap) {
     char seat[256], base[256], name[SEATAPI_NAME_MAX + 1];
     if (cap) out[0] = 0;
-    if (g_thread) { snprintf(out, cap, "%s", g_name); return 1; }
+    if (atomic_load(&g_active)) {
+        plat_lock_shared(&g_id_lock);
+        snprintf(out, cap, "%s", g_name);
+        plat_unlock_shared(&g_id_lock);
+        return 1;
+    }
     if (!setting("seat", "SFMP_SEAT", seat, sizeof seat) || !seatapi_base(seat, base, sizeof base)) return 0;
     setting("pin_name", "SFMP_PIN_NAME", name, sizeof name);
     if (!seatapi_name_ok(name)) return 0;
@@ -211,15 +281,23 @@ int seat_gamertag(char *out, size_t cap) {
 
 // The game's sign-in asks for the account's token: with a seat server, it waits (up to ms) for the seat's ticket.
 int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap) {
-    if (!atomic_load(&g_ready) || !g_name[0] || !g_pin[0]) return 0;
-    snprintf(base, bcap, "%s", g_base);
-    snprintf(name, ncap, "%s", g_name);
-    snprintf(pin, pcap, "%s", g_pin);
-    return 1;
+    if (!atomic_load(&g_ready)) return 0;
+    plat_lock_shared(&g_id_lock);
+    int has = g_name[0] && g_pin[0];
+    if (has) {
+        snprintf(base, bcap, "%s", g_base);
+        snprintf(name, ncap, "%s", g_name);
+        snprintf(pin, pcap, "%s", g_pin);
+    }
+    plat_unlock_shared(&g_id_lock);
+    return has;
 }
 
 int seat_ticket_wait(int ms) {
-    if (!g_thread) return 0;
+    plat_lock(&g_life);   // after a seat_apply that runs now, and before any later one
+    atomic_store(&g_taken, 1);
+    plat_unlock(&g_life);
+    if (!atomic_load(&g_active)) return 0;
     uint64_t w = prof_wait_begin();   // the game's sign-in thread stands still here (prof.c: the hitch report says so)
     for (int t = 0; t < ms && !atomic_load(&g_ready); t += 50) plat_sleep_ms(50);
     prof_wait_end(w);
@@ -227,10 +305,9 @@ int seat_ticket_wait(int ms) {
 }
 
 void seat_stop(void) {
-    if (!g_thread) return;
-    atomic_store(&g_stop, 1);
-    plat_thread_join(g_thread);
-    g_thread = NULL;
+    plat_lock(&g_life);
+    stop_locked();
+    plat_unlock(&g_life);
 }
 
 // What the page shows (ui.c): SEAT_NONE no account started, SEAT_WAITING signing in or queued, SEAT_SEATED the ticket
@@ -238,16 +315,18 @@ void seat_stop(void) {
 int seat_status(char *base, size_t bcap, char *name, size_t ncap) {
     if (bcap) base[0] = 0;
     if (ncap) name[0] = 0;
-    if (!g_thread) return SEAT_NONE;
+    if (!atomic_load(&g_active)) return SEAT_NONE;
+    plat_lock_shared(&g_id_lock);
     snprintf(base, bcap, "%s", g_base);
     snprintf(name, ncap, "%s", g_name);
+    plat_unlock_shared(&g_id_lock);
     return atomic_load(&g_ended) ? SEAT_REFUSED : atomic_load(&g_ready) ? SEAT_SEATED : SEAT_WAITING;
 }
 
 // A gamertag to befriend, from the page: added to friend_add, which the seat's thread sends at once (the same request
 // accepts theirs). 1 queued; 0 without a running account or when name is no gamertag.
 int seat_friend_add(const char *name) {
-    if (!g_thread || atomic_load(&g_ended) || !seatapi_name_ok(name) || !g_api->setting_set) return 0;
+    if (!atomic_load(&g_active) || atomic_load(&g_ended) || !seatapi_name_ok(name) || !g_api->setting_set) return 0;
     char list[512] = "", next[512];
     if (g_api->setting_get) g_api->setting_get("friend_add", list, sizeof list);
     size_t n = strlen(name);
