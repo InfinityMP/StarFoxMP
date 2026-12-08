@@ -99,13 +99,14 @@
 //     pass them text's or format's result;
 //   - {name} in a text is a place for a value (format, trf). Plurals are the mod's: two keys ("ghosts.one",
 //     "ghosts.other") and its own choice between them;
-//   - Arabic and Hindi: the runtime shapes no text while it draws. Its own ar and hi texts are prepared by its build
-//     (Arabic letters already joined, as Arabic Presentation Forms-B; each Devanagari syllable as one character of
-//     its font: tools/i18n/arabic.py, devanagari.py). An ar.json or hi.json written in plain Unicode is read and
-//     looked up like any other but drawn letter by letter, unjoined: prepare it the same way, or leave it out and
-//     those players read en.json.
+//   - Arabic, Hindi, Thai: write them as plain Unicode, in logical order (the order they are typed), NFC: no
+//     Arabic Presentation Forms, no characters of a private-use area, no direction marks added to turn a line
+//     around. The host joins letters, builds syllables and orders each line: a text holding Arabic letters is laid
+//     out right to left even when it starts with Latin ("StarFoxMP: ...", "{n}/{max} ..."). The start screen does
+//     all of it today; the in-game menu does not yet (its font has no Arabic, Devanagari, Thai or CJK letters), which
+//     the runtime will add without a catalog changing;
 // i18n(ctx, key) is something else: the runtime's own text for a key of its catalog ("back", "ok"...), where a plugin
-// wants the exact wording of the runtime. SarUiApi.language names the menu language for what a catalog cannot do.
+// wants the exact wording of the runtime. SarUiBuilder.language names the menu language for what a catalog cannot do.
 //
 // Limits (a call past one is refused and logged, never fatal): ids 1 to 63 of letters, digits and . _ - : /; a
 // title 127 bytes, a subtitle or toast text 255, a builder string 1023 (longer text is cut at a character). Per
