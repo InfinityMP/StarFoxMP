@@ -36,6 +36,7 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     g_api = api;
     sfmp_log_open();
     sfmp_config_load();
+    i18n_start();   // the notices below are in the player's language where the runtime has the mod's catalogs
     sfmp_log("StarFoxMP %s on SpaceAnimalsRecomp %s, game %s (build %s), mode %s", SFMP_VERSION,
              api->port_version ? api->port_version : "?", api->game_version ? api->game_version : "?",
              api->game_id ? api->game_id : "?", sfmp_mode_name(g_cfg.mode));
@@ -47,13 +48,14 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     if (g_cfg.mode == SFMP_OFF) return 0;
     if (g_cfg.mode == SFMP_ONLINE && online_install() < 0) {
         g_cfg.mode = SFMP_TRACE;   // offline, but still watching: the log says why
-        if (api->notice) api->notice("StarFoxMP: not set up for online play (see mods/starfoxmp/starfoxmp.log)", 8);
+        sfmp_notice(8, K("sfmp.notice.not_set_up", "StarFoxMP: not set up for online play (see mods/starfoxmp/starfoxmp.log)"), NULL);
     }
     // The runtime has no network and translates no crypto instruction: both are the mod's (netsock.c, sdkcrypto.c),
     // with the SDK's SwitchToFiber(0) that the NPLN client needs (fiber.c). Trace mode takes the network with net = 1.
     sdkcrypto_install();
     if (g_cfg.mode == SFMP_ONLINE || (g_cfg.mode == SFMP_TRACE && g_cfg.net)) {
-        if (netsock_install() < 0 && api->notice) api->notice("StarFoxMP: no network (see mods/starfoxmp/starfoxmp.log)", 8);
+        if (netsock_install() < 0)
+            sfmp_notice(8, K("sfmp.notice.no_network", "StarFoxMP: no network (see mods/starfoxmp/starfoxmp.log)"), NULL);
         fiber_install();
     }
     if (g_cfg.mode == SFMP_ONLINE) chat_install();   // GameChat: there, and the player in no chat (chat.c)

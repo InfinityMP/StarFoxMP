@@ -3,17 +3,31 @@
 // mkw-recomp's "ui" ports by renaming. sar_plugin.h's SarPluginApi.extension("ui", 1) gives the table.
 //
 // What this runtime does today (docs/PLUGIN-ABI.md, "UI"); everything else is as described below:
-//   - the game only (SAR_UI_HOST_GAME). The launcher is a separate program that does not load plugins yet: the
-//     sar_ui_init export is not called, home items and welcome steps are kept and not shown;
+//   - both hosts. The launcher (SAR_UI_HOST_LAUNCHER) loads the plugin/ library of each enabled mod that exports
+//     sar_ui_init and calls it with the table; sar_plugin_init is not called there. It closes every plugin's UI
+//     (on_close) when the game starts, when the player quits and when a mod is disabled, removed or updated, and
+//     calls sar_ui_init again when the game exits or the mod is enabled again. In the game (SAR_UI_HOST_GAME) home
+//     items and welcome steps are kept and not shown;
+//   - on the start screen: CONTENT and SIDEBAR_CONTENT pages in the launcher's panel, DRAWER pages at the right,
+//     POPUP pages in a card over the home; DOCK, CARD and SIDEBAR home items as chips of the top bar, SHORTCUT items
+//     above the bottom band (F and X on a keyboard); the Mods page shows Options for a mod that has a page
+//     "options"; toasts at the bottom right. Tabs are the in-game menu's: none on the start screen. Canvases are not
+//     drawn there (their box stays empty). "core:mods", "core:settings" ("/game", "/graphics", "/controls") and
+//     "core:setup" open the launcher's own pages;
 //   - the in-game menu (F1) is the overlay: the mods' tabs follow the runtime's own, the Mods tab lists the mods and
 //     opens a mod's page "options"; pages, drawers and popups are drawn in the menu's panel and look; questions and
 //     toasts over anything, a popup over the game too (the game waits for no input while it shows);
 //   - a row's description (desc) is shown under the rows while the row has the focus: the menu's tooltip;
-//   - text rows take what the keyboard types; there is no on-screen keyboard for a controller yet;
-//   - textures, images and canvases are not drawn yet: texture_create returns 0, image and canvas leave their room
-//     empty;
-//   - callbacks are not guarded: a fault in a plugin's build ends the game as a fault anywhere else would; on_fault is
-//     kept and never called.
+//   - a text row being edited shows the runtime's on-screen keyboard at the bottom of the picture, its keys after the
+//     row's flags (digits only for DIGITS, capitals and digits for CODE, letters digits _ - for NAME, else letters,
+//     digits, Shift and a page of signs). A controller's directions choose a key and A presses it; Back cancels. The
+//     PC's keyboard types at the same time, Enter keeps the text, Esc cancels;
+//   - textures (128 per plugin, 1 to 4096 a side, 256 MiB of pixels for all plugins), images, canvases and the
+//     TEXTURE and AVATAR icons of cards and list items are drawn. The runtime has no set of NAMED icons yet: a NAMED
+//     icon draws nothing, and toasts, tabs and sidebar entries show no icon;
+//   - columns are drawn one under another (the menu's column is narrower than 900 units);
+//   - callbacks are guarded as described under "Faults" below; the plugin's UI, removed after a fault, shows as "Menu
+//     stopped" on the Mods tab.
 //
 // mkw-recomp's description follows, names renamed.
 //
@@ -43,7 +57,7 @@
 // on the runtime's UI thread (the start screen's, the present thread in the game): they must not wait, and they run
 // no guest code.
 //
-// Faults: every callback of a plugin runs guarded (platform.h plat_guard_run). An access violation, an illegal
+// Faults: every callback of a plugin runs guarded (os/garde.h garde_executer). An access violation, an illegal
 // instruction or a division by zero inside one ends that callback, removes everything the plugin registered, refuses
 // what it registers afterwards until the next start, tells the player once and calls on_fault's callback. Not covered,
 // as for an overlay drawing (sar_plugin.h overlay_on_fault): a stack overflow, a wait that never ends, a C++ exception
@@ -362,8 +376,15 @@ typedef struct SarUiWelcome {
 // is the answer's index, or -1 when the player dismissed the question (Cancel, Back). One question shows at a time;
 // asked again with the id of one still waiting or shown, it replaces that one. It goes without an answer when the
 // plugin removes it (SarUiApi.remove, SAR_UI_ASK), when its UI closes and when the host ends. In the game it shows
-// while the overlay is open and waits while it is closed. For a question that belongs to a page prefer
-// SarUiBuilder.ask, which needs no callback.
+// while the overlay is open and waits while it is closed, unless it has SAR_UI_ASK_SHOW_NOW. For a question that
+// belongs to a page prefer SarUiBuilder.ask, which needs no callback.
+enum {   // SarUiAsk.flags
+    // In the game: shown at once. While the game has the screen the runtime brings its overlay up for the question
+    // alone, as for SarUiApi.popup (the game waits as with the menu), and takes it down once the player answered or
+    // dismissed it, so they are back in the game. For what must be settled before going on (a first-run prompt), not
+    // for what can wait for the player to open the overlay. The start screen shows every question at once already.
+    SAR_UI_ASK_SHOW_NOW = 1,
+};
 typedef struct SarUiAsk {
     uint32_t size, style;       // SAR_UI_BUTTON_* of the first answer (DANGER for "Delete")
     const char *id, *title, *text;
@@ -371,6 +392,10 @@ typedef struct SarUiAsk {
     uint32_t n_answers, pad;
     void (*answer)(void *user, const char *id, int32_t answer);
     void *user;
+    // ---- added within version 1, later (read when size reaches it). A runtime from before it reads a smaller
+    // struct: the question then waits for the overlay as above.
+    uint32_t flags;             // SAR_UI_ASK_*
+    uint32_t pad2;
 } SarUiAsk;
 
 // ---- a canvas: a box of a page the plugin fills with its own triangles (a camera picture, a chart), for what the

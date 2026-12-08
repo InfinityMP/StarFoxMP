@@ -3,6 +3,7 @@
 #ifndef SFMP_H
 #define SFMP_H
 
+#include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -114,6 +115,23 @@ void features_debug_set(int on);          // the setting debug, and the trace's 
 const char *features_discord(void);       // the Discord invitation's address ("" when there is none)
 void features_updates_begin(void);        // the update module started, whatever the setting update says (the page)
 void features_bug_report(void *out);      // BugReportOut *: the zip is written now (slow: a worker's job)
+// i18n.c: the mod's texts in the player's language (the catalogs mods/starfoxmp/i18n/<lang>.json, read by the
+// runtime's "ui" extension), the English wording as the fallback. A text is written K("sfmp.key", "English").
+#define K(key, en) key, en
+typedef struct SfmpText { const char *key, *en; } SfmpText;
+struct SarUiBuilder;
+void i18n_start(void);
+void i18n_closed(void);
+// The text of a key: b is the builder inside a build, NULL anywhere else (any thread; valid until the UI closes).
+const char *sfmp_tr(const struct SarUiBuilder *b, const char *key, const char *en);
+// The text with each {name} replaced: pairs of a name and its value after the English text, then NULL.
+size_t sfmp_trf(const struct SarUiBuilder *b, char *out, size_t cap, const char *key, const char *en, ...)
+    __attribute__((sentinel));
+size_t sfmp_trfv(const struct SarUiBuilder *b, char *out, size_t cap, const char *key, const char *en, va_list ap);   // key NULL: the English text
+// A notice for the player in their language (seconds on screen); its English text goes to the log.
+void sfmp_notice(int seconds, const char *key, const char *en, ...) __attribute__((sentinel));
+#define K_EN(key, en) en   // the English text alone, where the key is put together elsewhere
+const char *sfmp_num(char *buf, size_t cap, long long value);   // a number as a value of sfmp_trf
 // ui.c: the mod's page in the runtime's menu (extension "ui"). 1 registered; 0 on a runtime without the extension.
 int ui_start(void);
 int ui_discord_ask(const char *url);      // the first start's question; 1 asked, 0 without the extension's ask

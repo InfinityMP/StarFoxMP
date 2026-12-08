@@ -51,7 +51,8 @@ static int host_set(void *ctx, const char *key, const char *value) {
 // ---- who runs the servers (online/providers.h). One today; another network would be a second line. The directory
 // its servers are listed by is not decided yet: none, and the player (or a release) names one in `beholder`.
 static const OnlineProvider kProviders[] = {
-    {"starfoxmp", "StarFoxMP", "Community servers: you play with a gamertag and its PIN.", ""},
+    // about: the page shows the catalogs' text of sfmp.provider.<id> (ui_online.c)
+    {"starfoxmp", "StarFoxMP", K_EN("sfmp.provider.starfoxmp", "Community servers: you play with a gamertag and its PIN."), ""},
 };
 
 // ---- the account (online/account.h) and the seat that plays with it (seat.c)
@@ -104,13 +105,12 @@ static void servers_changed(void) {
 
 // ---- updates
 static void update_found(const char *latest) {
-    char text[160];
     if (is("update", "install"))
-        snprintf(text, sizeof text, "StarFoxMP %s is available: it installs when the game closes.", latest);
+        sfmp_notice(8, K("sfmp.update.found_install", "StarFoxMP {version} is available: it installs when the game closes."), "version",
+                    latest, NULL);
     else
-        snprintf(text, sizeof text, "StarFoxMP %s is available (set update = install in mod-settings/starfoxmp.ini).", latest);
-    sfmp_log("update: %s", text);
-    if (g_api->notice) g_api->notice(text, 8);
+        sfmp_notice(8, K("sfmp.update.found", "StarFoxMP {version} is available (set update = install in mod-settings/starfoxmp.ini)."), "version", latest,
+                    NULL);
 }
 
 int features_debug_mode(void) { return is("debug", "1"); }
@@ -159,7 +159,7 @@ void features_start(void) {
 
     if (DISCORD_INVITE[0] && !is("discord_shown", "1")) {
         sfmp_log("community: join StarFoxMP's Discord at %s", DISCORD_INVITE);
-        if (g_api->notice) g_api->notice("StarFoxMP: join the community on Discord, " DISCORD_INVITE, 10);
+        sfmp_notice(10, K("sfmp.community.notice", "StarFoxMP: join the community on Discord, {url}"), "url", DISCORD_INVITE, NULL);
         ui_discord_ask(DISCORD_INVITE);   // and, with the runtime's menu, a question there (F1)
         host_set(NULL, "discord_shown", "1");
     }

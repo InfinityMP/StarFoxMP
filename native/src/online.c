@@ -713,13 +713,13 @@ static void ov_show_error_result(SarCpu *c) {
     uint32_t r = (uint32_t)arg_x(c, 0);
     sfmp_log("online: the game shows error %#x (%04u-%04u), caller %#llx", r, 2000u + (r & 0x1ffu),
              (r >> 9) & 0x1fffu, (unsigned long long)c->x[30]);
-    g_api->notice("StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)", 6);
+    sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 static void ov_show_error_code(SarCpu *c) {
     uint64_t v = arg_x(c, 0);
     sfmp_log("online: the game shows error code %04u-%04u, caller %#llx", (unsigned)(v & 0xffffffffu),
              (unsigned)(v >> 32), (unsigned long long)c->x[30]);
-    g_api->notice("StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)", 6);
+    sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 
 typedef struct { const char *name; SarGuestFn fn; } Reg;

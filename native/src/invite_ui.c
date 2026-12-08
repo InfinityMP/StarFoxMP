@@ -16,6 +16,7 @@
 #include "sfmp.h"
 
 #include "sar_ui.h"
+#include "ui_text.h"
 
 #include "plat.h"
 
@@ -109,7 +110,8 @@ void invite_ring_draw(uint8_t *rgba, int size, float fraction) {
 }
 
 // ---- the notification (everything below runs with g_lock held) --------------------------------------------------------
-static const char *who(void) { return g_n.from[0] ? g_n.from : "A friend"; }
+// A toast and a question are worded when they are sent, in the menu language of that moment (sfmp_tr with no builder).
+static const char *who(void) { return g_n.from[0] ? g_n.from : sfmp_tr(NULL, K("sfmp.invite.a_friend", "A friend")); }
 
 static void ring_show(const SarUiApi *ui) {
     if (!ui || !ui->texture_create || !ui->texture_update) return;
@@ -120,13 +122,14 @@ static void ring_show(const SarUiApi *ui) {
 
 static void show(uint64_t now) {
     const SarUiApi *ui = g_ui;
-    char title[64], text[128], bar[CELLS + 1];
+    char title[128], text[256], bar[CELLS + 1];
     int cells = g_n.step * CELLS / RING_STEPS;
     for (int i = 0; i < CELLS; i++) bar[i] = i < cells ? '#' : '-';
     bar[CELLS] = 0;
-    snprintf(title, sizeof title, "%s invites you", who());
-    if (g_mode == MODE_HOLD) snprintf(text, sizeof text, "Hold A to accept  [%s]  B: decline", bar);
-    else snprintf(text, sizeof text, "Open the menu (F1) to answer.");
+    sfmp_trf(NULL, title, sizeof title, K("sfmp.invite.from", "{name} invites you"), "name", who(), NULL);
+    if (g_mode == MODE_HOLD)
+        sfmp_trf(NULL, text, sizeof text, K("sfmp.invite.hold", "Hold A to accept  [{bar}]  B: decline"), "bar", bar, NULL);
+    else snprintf(text, sizeof text, "%s", sfmp_tr(NULL, K("sfmp.invite.open_menu", "Open the menu (F1) to answer.")));
     uint64_t life = g_mode == MODE_HOLD ? SHOW_MS : ASK_MS, age = now - g_n.shown;
     if (ui && ui->toast) {
         ring_show(ui);
@@ -135,7 +138,7 @@ static void show(uint64_t now) {
                         .seconds = (float)(age < life ? life - age : 0) / 1000 + 0.5f};
         ui->toast(ui->ctx, &t);
     } else if (g_api->notice) {
-        char line[200];
+        char line[400];
         snprintf(line, sizeof line, "%s: %s", title, text);
         g_api->notice(line, (int)((age < life ? life - age : 0) / 1000) + 1);
     }
@@ -144,16 +147,17 @@ static void show(uint64_t now) {
 // The notification ends: how 1 accepted, 0 declined, -1 nobody answered in time.
 static void finish(int how, int from_answer) {
     const SarUiApi *ui = g_ui;
-    char line[96];
+    char line[160];
     invite_answer(how == 1);
     g_n.active = 0;
     g_swallow = g_mode == MODE_HOLD && g_n.hold.armed;
-    if (how == 1) snprintf(line, sizeof line, "Joining %s", who());
-    else snprintf(line, sizeof line, how ? "%s's invitation ran out" : "%s's invitation declined", who());
+    if (how == 1) sfmp_trf(NULL, line, sizeof line, K("sfmp.invite.joining", "Joining {name}"), "name", who(), NULL);
+    else if (how) sfmp_trf(NULL, line, sizeof line, K("sfmp.invite.ran_out", "{name}'s invitation ran out"), "name", who(), NULL);
+    else sfmp_trf(NULL, line, sizeof line, K("sfmp.invite.declined", "{name}'s invitation declined"), "name", who(), NULL);
     if (ui && ui->toast) {
         if (how == 1) {
             SarUiToast t = {.size = sizeof t, .tone = SAR_UI_TONE_OK, .id = TOAST, .title = line,
-                            .text = "The game takes the invitation.", .seconds = 4};
+                            .text = sfmp_tr(NULL, K("sfmp.invite.taken", "The game takes the invitation.")), .seconds = 4};
             ui->toast(ui->ctx, &t);
         } else if (ui->remove) {
             ui->remove(ui->ctx, SAR_UI_TOAST, TOAST);
@@ -185,11 +189,13 @@ static void tick(uint64_t now) {
     show(now);
     const SarUiApi *ui = g_ui;
     if (g_mode == MODE_ASK && ui) {
-        static const char *const answers[] = {"Accept", "Decline"};
-        char title[64];
-        snprintf(title, sizeof title, "%s invites you", who());
+        const char *const answers[] = {sfmp_tr(NULL, K("sfmp.invite.accept", "Accept")),
+                                       sfmp_tr(NULL, K("sfmp.invite.decline", "Decline"))};
+        char title[128];
+        sfmp_trf(NULL, title, sizeof title, K("sfmp.invite.from", "{name} invites you"), "name", who(), NULL);
         SarUiAsk q = {.size = sizeof q, .style = SAR_UI_BUTTON_PRIMARY, .id = ASK, .title = title,
-                      .text = "Join their game now?", .answers = answers, .n_answers = 2, .answer = asked};
+                      .text = sfmp_tr(NULL, K("sfmp.invite.join_now", "Join their game now?")), .answers = answers, .n_answers = 2,
+                      .answer = asked};
         ui->ask(ui->ctx, &q);
     }
 }
@@ -234,9 +240,10 @@ int invite_ui_can_ask(void) { return g_mode != MODE_NONE; }
 // ---- the friends picker -------------------------------------------------------------------------------------------
 static void picker_build(const SarUiBuilder *b, void *user) {
     (void)user;
-    static const char *const kState[] = {"In the game", "Online", "Offline"};
+    const char *const kState[] = {T(K("sfmp.invite.in_game", "In the game")), T(K("sfmp.invite.online", "Online")),
+                                  T(K("sfmp.invite.offline", "Offline"))};
     static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
-    static const char *const act[] = {"Invite"};
+    const char *const act[] = {T(K("sfmp.invite.invite", "Invite"))};
     static InviteFriend list[100];   // the UI thread's
     int status = INVITE_FRIENDS_NONE, playing = 0, sent = 0, failed = 0;
     int n = invite_friends(list, (int)(sizeof list / sizeof list[0]), &status);
@@ -246,24 +253,31 @@ static void picker_build(const SarUiBuilder *b, void *user) {
         failed += list[i].sent == INVITE_FAILED;
     }
     if (n) {
-        char line[160];
-        snprintf(line, sizeof line, "%d of your %d friends %s in the game. Choose who gets the invitation.", playing, n,
-                 playing == 1 ? "is" : "are");
-        b->text(b, SAR_UI_TONE_DIM, line);
+        char in_game[16], all[16];   // a plural is two keys and the mod's choice between them
+        sfmp_num(in_game, sizeof in_game, playing), sfmp_num(all, sizeof all, n);
+        if (playing == 1)
+            SAY(SAR_UI_TONE_DIM, K("sfmp.invite.count_one", "{playing} of your {n} friends is in the game. Choose who gets the invitation."),
+                "playing", in_game, "n", all);
+        else
+            SAY(SAR_UI_TONE_DIM, K("sfmp.invite.count_other", "{playing} of your {n} friends are in the game. Choose who gets the "
+                                                              "invitation."),
+                "playing", in_game, "n", all);
     } else if (status == INVITE_FRIENDS_FAILED) {
-        b->text(b, SAR_UI_TONE_WARN, "The server did not give your friends list. It is asked again.");
+        b->text(b, SAR_UI_TONE_WARN, T(K("sfmp.invite.list_failed", "The server did not give your friends list. It is asked again.")));
     } else if (status != INVITE_FRIENDS_READY) {
-        b->busy(b, "Asking who is around...");
+        b->busy(b, T(K("sfmp.invite.asking", "Asking who is around...")));
     }
     if (n || status == INVITE_FRIENDS_READY) {
-        b->list_begin(b, "invite.friends", "No friends yet: add them by gamertag under StarFoxMP > Online.");
+        b->list_begin(b, "invite.friends", T(K("sfmp.invite.no_friends", "No friends yet: add them by gamertag under StarFoxMP > Online.")));
         for (int i = 0; i < n; i++) {
             const InviteFriend *f = &list[i];
             char id[INVITE_NAME_MAX + 4];
             snprintf(id, sizeof id, "f:%s", f->name);
             int state = f->state <= INVITE_FRIEND_OFFLINE ? f->state : INVITE_FRIEND_OFFLINE;
             int going = f->sent == INVITE_SENDING || f->sent == INVITE_POSTING;
-            const char *mark = f->sent == INVITE_SENT ? "Invited" : going ? "Inviting..." : f->sent == INVITE_FAILED ? "Not sent" : NULL;
+            const char *mark = f->sent == INVITE_SENT ? T(K("sfmp.invite.invited", "Invited"))
+                               : going ? T(K("sfmp.invite.inviting", "Inviting..."))
+                               : f->sent == INVITE_FAILED ? T(K("sfmp.invite.not_sent", "Not sent")) : NULL;
             int pressed;
             if (SAR_UI_HAS(b, SarUiBuilder, list_item2) && b->list_item2) {
                 SarUiListItem it = {.size = sizeof it, .flags = going ? SAR_UI_BUSY : 0, .id = id, .title = f->name,
@@ -279,8 +293,10 @@ static void picker_build(const SarUiBuilder *b, void *user) {
         }
         b->list_end(b);
     }
-    if (failed) b->text(b, SAR_UI_TONE_WARN, "The server did not take an invitation (too many in an hour, or no connection). Press the friend to try again.");
-    if (b->button(b, "invite.done", sent ? "Done" : "Cancel", SAR_UI_BUTTON_NORMAL)) {
+    if (failed)
+        b->text(b, SAR_UI_TONE_WARN, T(K("sfmp.invite.failed", "The server did not take an invitation (too many in an hour, or no "
+                                                               "connection). Press the friend to try again.")));
+    if (b->button(b, "invite.done", sent ? T(K("sfmp.common.done", "Done")) : T(K("sfmp.common.cancel", "Cancel")), SAR_UI_BUTTON_NORMAL)) {
         const SarUiApi *ui = g_ui;
         if (ui && g_picker) ui->popup(ui->ctx, NULL);
     }
@@ -312,9 +328,11 @@ void invite_ui_start(void) {
     g_ui = ui;
     g_picker = 0;
     if (ui && SAR_UI_HAS(ui, SarUiApi, popup) && ui->popup) {
-        SarUiPage page = {.size = sizeof page, .layout = SAR_UI_LAYOUT_CONTENT, .id = PAGE, .title = "Invite friends",
-                          .build = picker_build, .present = SAR_UI_PRESENT_POPUP,
-                          .subtitle = "Friends in the game first"};
+        static const SfmpText title = {K("sfmp.invite.title", "Invite friends")};
+        static const SfmpText subtitle = {K("sfmp.invite.subtitle", "Friends in the game first")};
+        SarUiPage page = {.size = sizeof page, .layout = SAR_UI_LAYOUT_CONTENT, .id = PAGE, .title = title.en,
+                          .build = picker_build, .title_key = title.key, .present = SAR_UI_PRESENT_POPUP,
+                          .subtitle = subtitle.en, .subtitle_key = subtitle.key};
         g_picker = ui->page(ui->ctx, &page) != 0;
     }
     int filtered = g_api->size >= offsetof(SarPluginApi, input_filter) + sizeof g_api->input_filter && g_api->input_filter &&

@@ -24,6 +24,7 @@
 #include "seatapi.h"
 #include "plat.h"
 
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,9 +58,15 @@ static int setting(const char *key, const char *env, char *out, size_t cap) {
     if (e && *e) { snprintf(out, cap, "%s", e); return 1; }
     return 0;
 }
-static void say(const char *text, int seconds) {
-    sfmp_log("seat: %s", text);
-    if (g_api->notice) g_api->notice(text, seconds);
+// How the last friend request went, in the player's language: K("sfmp.key", "English {name}"), pairs, NULL.
+static void friend_say(const char *key, const char *en, ...) __attribute__((sentinel));
+static void friend_say(const char *key, const char *en, ...) {
+    char line[200];
+    va_list ap;
+    va_start(ap, en);
+    sfmp_trfv(NULL, line, sizeof line, key, en, ap);
+    va_end(ap);
+    friend_line(line);
 }
 static void sleep_unless_stopped(uint32_t ms) {
     for (uint32_t t = 0; t < ms && !atomic_load(&g_stop) && !atomic_load(&g_wake); t += 100) plat_sleep_ms(100);
@@ -70,19 +77,20 @@ static int register_name(void) {
     char pin[SEATAPI_PIN_LEN + 1] = "";
     SeatApiResult r = seatapi_register(g_base, g_name, pin);
     if (r.status / 100 != 2 || !seatapi_pin_ok(pin)) {
-        char line[320];
-        snprintf(line, sizeof line, "StarFoxMP: the gamertag %s could not be registered (%d %s: %s)", g_name, r.status,
-                 r.code, r.message);
-        say(line, 10);
+        char detail[280];
+        snprintf(detail, sizeof detail, "%d %s: %s", r.status, r.code, r.message);
+        sfmp_notice(10, K("sfmp.seat.register_failed", "StarFoxMP: the gamertag {name} could not be registered ({detail})"), "name",
+                    g_name, "detail", detail, NULL);
         return 0;
     }
     plat_lock(&g_id_lock);
     snprintf(g_pin, sizeof g_pin, "%s", pin);
     plat_unlock(&g_id_lock);
     if (g_api->setting_set) g_api->setting_set("pin", pin);
-    char line[160];
-    snprintf(line, sizeof line, "StarFoxMP: %s is your gamertag. Your PIN is %s: keep it to sign in elsewhere.",
-             g_name, pin);
+    char line[400];   // the PIN: on the screen only, never in a log
+    sfmp_trf(NULL, line, sizeof line,
+             K("sfmp.seat.registered", "StarFoxMP: {name} is your gamertag. Your PIN is {pin}: keep it to sign in elsewhere."), "name",
+             g_name, "pin", pin, NULL);
     if (g_api->notice) g_api->notice(line, 15);
     sfmp_log("seat: %s registered (its PIN is in the settings)", g_name);
     return 1;
@@ -99,14 +107,17 @@ static void add_friends(void) {
     SeatApiResult r = seatapi_sign_in(g_base, g_name, g_pin, &p);
     if (r.status / 100 != 2) {
         sfmp_log("seat: friends: sign-in refused (%d %s)", r.status, r.code);
-        friend_line("StarFoxMP: the seat server did not take the sign-in for friends; it is asked again in a minute");
+        friend_say(K("sfmp.seat.friends_sign_in", "StarFoxMP: the seat server did not take the sign-in for friends; it is asked again "
+                                                  "in a minute"),
+                   NULL);
         return;
     }
     if (p.privacy_known && !p.privacy_accepted) {
         if (strcmp(consent, "1")) {
-            static const char need[] = "StarFoxMP: friends need the server's privacy policy accepted (consent18 = 1 in the mod's settings)";
-            say(need, 10);
-            friend_line(need);
+            static const SfmpText need = {K("sfmp.seat.friends_privacy", "StarFoxMP: friends need the server's privacy policy accepted "
+                                                                         "(consent18 = 1 in the mod's settings)")};
+            sfmp_notice(10, need.key, need.en, NULL);
+            friend_say(need.key, need.en, NULL);
             seatapi_presence_end(g_base, p.token);
             return;
         }
@@ -119,13 +130,19 @@ static void add_friends(void) {
         if (*next) *next++ = 0;
         else next = NULL;
         if (!*tok) continue;
-        if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); friend_line("StarFoxMP: that is no gamertag"); continue; }
+        if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); friend_say(K("sfmp.seat.not_gamertag", "StarFoxMP: that is no gamertag"), NULL); continue; }
         r = seatapi_friend_request(g_base, p.token, tok);
-        char line[200];
-        if (r.status / 100 == 2) snprintf(line, sizeof line, "StarFoxMP: friend request to %s sent (or theirs accepted)", tok);
-        else { snprintf(line, sizeof line, "StarFoxMP: friend request to %s: %s", tok, r.message[0] ? r.message : r.code); all_sent = 0; }
-        say(line, 6);
-        friend_line(line);
+        if (r.status / 100 == 2) {
+            static const SfmpText sent = {K("sfmp.seat.friend_sent", "StarFoxMP: friend request to {name} sent (or theirs accepted)")};
+            sfmp_notice(6, sent.key, sent.en, "name", tok, NULL);
+            friend_say(sent.key, sent.en, "name", tok, NULL);
+        } else {
+            static const SfmpText failed = {K("sfmp.seat.friend_failed", "StarFoxMP: friend request to {name}: {detail}")};
+            const char *detail = r.message[0] ? r.message : r.code;
+            sfmp_notice(6, failed.key, failed.en, "name", tok, "detail", detail, NULL);
+            friend_say(failed.key, failed.en, "name", tok, "detail", detail, NULL);
+            all_sent = 0;
+        }
     }
     if (all_sent && g_api->setting_set) g_api->setting_set("friend_add", "");
     seatapi_presence_end(g_base, p.token);
@@ -166,10 +183,8 @@ static void seat_thread(void *arg) {
                                           : seatapi_join(g_base, g_name, g_pin, &v);
         if (r.status / 100 != 2) {
             if (r.status == 401 || r.status == 403) {   // a wrong PIN or a ban: asking again changes nothing
-                char line[300];
-                snprintf(line, sizeof line, "StarFoxMP: the seat server refused %s (%s)", g_name,
-                         r.message[0] ? r.message : r.code);
-                say(line, 10);
+                sfmp_notice(10, K("sfmp.seat.refused", "StarFoxMP: the seat server refused {name} ({detail})"), "name", g_name, "detail",
+                            r.message[0] ? r.message : r.code, NULL);
                 atomic_store(&g_ended, 1);
                 return;
             }
@@ -198,11 +213,14 @@ static int start_locked(int quiet) {
     setting("pin_name", "SFMP_PIN_NAME", name, sizeof name);
     setting("pin", "SFMP_PIN", pin, sizeof pin);
     if (!seatapi_name_ok(name)) {
-        if (!quiet) say("StarFoxMP: choose a gamertag (StarFoxMP > Profile in the menu: 3-16 letters, digits, _ or -)", 10);
+        if (!quiet)
+            sfmp_notice(10, K("sfmp.seat.choose_tag", "StarFoxMP: choose a gamertag (StarFoxMP > Profile in the menu: 3-16 letters, digits, "
+                                                      "_ or -)"),
+                        NULL);
         return 0;
     }
     if (pin[0] && !seatapi_pin_ok(pin)) {
-        if (!quiet) say("StarFoxMP: the PIN in the mod's settings is not 6 digits", 10);
+        if (!quiet) sfmp_notice(10, K("sfmp.seat.pin_bad", "StarFoxMP: the PIN in the mod's settings is not 6 digits"), NULL);
         return 0;
     }
     plat_lock(&g_id_lock);

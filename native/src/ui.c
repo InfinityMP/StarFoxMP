@@ -17,6 +17,7 @@
 
 #include "sar_ui.h"
 #include "ui_online.h"
+#include "ui_text.h"
 
 #include "online/bugreport.h"
 #include "online/core.h"
@@ -38,14 +39,9 @@ typedef struct Note {
     char text[400];
 } Note;
 
-static void note(Note *n, uint32_t tone, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
-static void note(Note *n, uint32_t tone, const char *fmt, ...) {
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(n->text, sizeof n->text, fmt, ap);
-    va_end(ap);
-    n->tone = tone;
-}
+// A line the page keeps showing, worded when it is set (ui_text.h's SAY, kept).
+#define NOTE(n, tone_, ...) (sfmp_trf(b, (n)->text, sizeof (n)->text, __VA_ARGS__, NULL), (void)((n)->tone = (tone_)))
+
 static void note_show(const SarUiBuilder *b, const Note *n) {
     if (n->text[0]) b->text(b, n->tone, n->text);
 }
@@ -89,44 +85,54 @@ static char g_friend[SEATAPI_NAME_MAX + 1];
 static Note g_friend_note;
 
 static void online_account(const SarUiBuilder *b) {
-    char base[256], name[SEATAPI_NAME_MAX + 1], line[512];
-    b->section(b, "Online");
+    char base[256], name[SEATAPI_NAME_MAX + 1], line[512], lobby[300];
+    snprintf(lobby, sizeof lobby, "%s:%u", g_cfg.server, (unsigned)g_cfg.port);
+    b->section(b, T(K("sfmp.nav.online", "Online")));
     switch (seat_status(base, sizeof base, name, sizeof name)) {
     case SEAT_SEATED:
-        textf(b, SAR_UI_TONE_OK, "Seated as %s on %s. Lobby: %s:%u.", name, base, g_cfg.server, (unsigned)g_cfg.port);
+        SAY(SAR_UI_TONE_OK, K("sfmp.online.seated", "Seated as {name} on {server}. Lobby: {lobby}."), "name", name, "server", base,
+            "lobby", lobby);
         break;
     case SEAT_WAITING:
-        snprintf(line, sizeof line, "Signing in as %s on %s...", name, base);
+        sfmp_trf(b, line, sizeof line, K("sfmp.online.signing_in", "Signing in as {name} on {server}..."), "name", name, "server", base,
+                 NULL);
         b->busy(b, line);
         break;
     case SEAT_REFUSED:
-        textf(b, SAR_UI_TONE_ERROR, "%s did not take the gamertag %s or its PIN: check the sign-in under Profile.", base, name);
+        SAY(SAR_UI_TONE_ERROR, K("sfmp.online.refused", "{server} did not take the gamertag {name} or its PIN: check the sign-in under Profile."),
+            "server", base, "name", name);
         break;
     default:
         if (g_cfg.mode != SFMP_ONLINE)
-            b->text(b, SAR_UI_TONE_DIM, "Online play is off: the game runs offline. Choosing a server (Servers) turns it on.");
+            b->text(b, SAR_UI_TONE_DIM,
+                    T(K("sfmp.online.off", "Online play is off: the game runs offline. Choosing a server (Servers) turns it on.")));
         else
-            textf(b, SAR_UI_TONE_WARN, "No account: the game uses a development token on the lobby %s:%u. Choose a server (Servers) "
-                                       "and register a gamertag (Profile).", g_cfg.server, (unsigned)g_cfg.port);
+            SAY(SAR_UI_TONE_WARN, K("sfmp.online.no_account", "No account: the game uses a development token on the lobby {lobby}. Choose a "
+                                                              "server (Servers) and register a gamertag (Profile)."),
+                "lobby", lobby);
     }
     int online = is("mode", "online");
-    if (b->row_toggle(b, "online.mode", "Online play",
-                      "The game's online services go to a StarFoxMP server. Takes effect at the next start.", &online))
+    if (b->row_toggle(b, "online.mode", T(K("sfmp.online.play", "Online play")),
+                      T(K("sfmp.online.play_desc", "The game's online services go to a StarFoxMP server. Takes effect at the next start.")),
+                      &online))
         put("mode", online ? "online" : "trace");
 }
 
 static void online_friends(const SarUiBuilder *b) {
     char line[256];
-    b->section(b, "Friends");
-    b->row_text(b, "friend.name", "A friend's gamertag", "3 to 16 letters, digits, _ or -", g_friend, sizeof g_friend, SAR_INPUT_NAME);
-    if (b->button(b, "friend.add", "Add friend", SAR_UI_BUTTON_NORMAL)) {
+    b->section(b, T(K("sfmp.friends.title", "Friends")));
+    b->row_text(b, "friend.name", T(K("sfmp.friends.tag", "A friend's gamertag")),
+                T(K("sfmp.tag.hint", "3 to 16 letters, digits, _ or -")), g_friend, sizeof g_friend, SAR_INPUT_NAME);
+    if (b->button(b, "friend.add", T(K("sfmp.friends.add", "Add friend")), SAR_UI_BUTTON_NORMAL)) {
         if (!seatapi_name_ok(g_friend)) {
-            note(&g_friend_note, SAR_UI_TONE_WARN, "A gamertag is 3 to 16 letters, digits, _ or -.");
+            NOTE(&g_friend_note, SAR_UI_TONE_WARN, K("sfmp.tag.rule", "A gamertag is 3 to 16 letters, digits, _ or -."));
         } else if (seat_friend_add(g_friend)) {
-            note(&g_friend_note, SAR_UI_TONE_INFO, "Asking %s (a request of theirs is accepted)...", g_friend);
+            NOTE(&g_friend_note, SAR_UI_TONE_INFO, K("sfmp.friends.asking", "Asking {name} (a request of theirs is accepted)..."), "name",
+                 g_friend);
             g_friend[0] = 0;
         } else {
-            note(&g_friend_note, SAR_UI_TONE_WARN, "Friends need an account signed in on a server (Servers, then Profile).");
+            NOTE(&g_friend_note, SAR_UI_TONE_WARN,
+                 K("sfmp.friends.need_account", "Friends need an account signed in on a server (Servers, then Profile)."));
         }
     }
     if (seat_friend_result(line, sizeof line)) b->text(b, SAR_UI_TONE_NORMAL, line);
@@ -143,14 +149,17 @@ static void online_build(const SarUiBuilder *b, void *user) {
 static void debug_build(const SarUiBuilder *b, void *user) {
     (void)user;
     int on = features_debug_mode();
-    b->section(b, "Debug mode");
-    if (b->row_toggle(b, "debug.on", "Debug mode",
-                      "Every traced call of the game's network code goes to mods/starfoxmp/starfoxmp.log.", &on))
+    b->section(b, T(K("sfmp.nav.debug", "Debug mode")));
+    if (b->row_toggle(b, "debug.on", T(K("sfmp.nav.debug", "Debug mode")),
+                      T(K("sfmp.debug.desc", "Every traced call of the game's network code goes to mods/starfoxmp/starfoxmp.log.")), &on))
         features_debug_set(on);
     b->text(b, SAR_UI_TONE_DIM,
-            on ? "On: the whole trace is written to mods/starfoxmp/starfoxmp.log. It took effect at once and stays on at the next start."
-               : "Off: the log keeps the first calls of each kind only. Turning it on takes effect at once, no restart.");
-    if (g_cfg.verbose && !on) b->text(b, SAR_UI_TONE_DIM, "The setting verbose (or SFMP_VERBOSE) keeps the whole trace on.");
+            on ? T(K("sfmp.debug.on", "On: the whole trace is written to mods/starfoxmp/starfoxmp.log. It took effect at once and stays "
+                                      "on at the next start."))
+               : T(K("sfmp.debug.off", "Off: the log keeps the first calls of each kind only. Turning it on takes effect at once, no "
+                                       "restart.")));
+    if (g_cfg.verbose && !on)
+        b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.debug.verbose", "The setting verbose (or SFMP_VERBOSE) keeps the whole trace on.")));
 }
 
 // ---- Report a bug ---------------------------------------------------------------------------------------------------
@@ -169,21 +178,23 @@ static void bug_job(void *arg) {
 static void bug_build(const SarUiBuilder *b, void *user) {
     (void)user;
     static Note said;
-    b->section(b, "Report a bug");
+    b->section(b, T(K("sfmp.nav.bug", "Report a bug")));
     b->text(b, SAR_UI_TONE_NORMAL,
-            "Saves one zip with this session's logs and settings (the PIN and the ticket are overwritten) on the Desktop, "
-            "for a GitHub issue. Nothing is sent: you attach the zip yourself.");
+            T(K("sfmp.bug.about", "Saves one zip with this session's logs and settings (the PIN and the ticket are overwritten) on the "
+                                  "Desktop, for a GitHub issue. Nothing is sent: you attach the zip yourself.")));
     int state = atomic_load(&g_bug);
     if (state == BUG_RUNNING) {
-        b->busy(b, "Collecting the logs...");
+        b->busy(b, T(K("sfmp.bug.collecting", "Collecting the logs...")));
         return;
     }
-    if (b->button(b, "bug.make", state == BUG_DONE ? "Create another report" : "Create the bug report", SAR_UI_BUTTON_PRIMARY)) {
+    if (b->button(b, "bug.make", state == BUG_DONE ? T(K("sfmp.bug.again", "Create another report"))
+                                                   : T(K("sfmp.bug.create", "Create the bug report")),
+                  SAR_UI_BUTTON_PRIMARY)) {
         said.text[0] = 0;
         atomic_store(&g_bug, BUG_RUNNING);
         if (!online_core_post(bug_job, NULL)) {
             atomic_store(&g_bug, state);
-            note(&said, SAR_UI_TONE_ERROR, "The report could not start (the mod's worker does not run).");
+            NOTE(&said, SAR_UI_TONE_ERROR, K("sfmp.bug.no_worker", "The report could not start (the mod's worker does not run)."));
         }
         return;
     }
@@ -192,84 +203,104 @@ static void bug_build(const SarUiBuilder *b, void *user) {
     const BugReportOut *o = &g_bug_out;
     if (o->ok) {
         const char *s = strrchr(o->zip, '/'), *w = strrchr(o->zip, '\\'), *file = s > w ? s : w;
-        textf(b, SAR_UI_TONE_OK, "Saved %s (%d files%s).", file ? file + 1 : o->zip, o->files, o->on_desktop ? ", on the Desktop" : "");
+        char files[16];
+        file = file ? file + 1 : o->zip;
+        sfmp_num(files, sizeof files, o->files);
+        if (o->on_desktop)
+            SAY(SAR_UI_TONE_OK, K("sfmp.bug.saved_desktop", "Saved {file} ({n} files, on the Desktop)."), "file", file, "n", files);
+        else
+            SAY(SAR_UI_TONE_OK, K("sfmp.bug.saved", "Saved {file} ({n} files)."), "file", file, "n", files);
         b->text(b, SAR_UI_TONE_DIM, o->zip);
-        if (b->row_action(b, "bug.copy", "Copy the zip's path", NULL, "Puts the file's path on the clipboard.")) copy_text(o->zip);
+        if (b->row_action(b, "bug.copy", T(K("sfmp.bug.copy", "Copy the zip's path")), NULL,
+                          T(K("sfmp.bug.copy_desc", "Puts the file's path on the clipboard."))))
+            copy_text(o->zip);
     } else {
-        textf(b, SAR_UI_TONE_ERROR, "The zip was not saved: %s.", o->why[0] ? o->why : "no reason given");
+        SAY(SAR_UI_TONE_ERROR, K("sfmp.bug.not_saved", "The zip was not saved: {why}."), "why",
+            o->why[0] ? o->why : T(K("sfmp.bug.no_reason", "no reason given")));
     }
-    if (b->row_action(b, "bug.issue", "Open the issue page", "GitHub",
-                      "The new-issue form, with the versions filled in: say what happened and attach the zip."))
+    if (b->row_action(b, "bug.issue", T(K("sfmp.bug.issue", "Open the issue page")), "GitHub",
+                      T(K("sfmp.bug.issue_desc", "The new-issue form, with the versions filled in: say what happened and attach the zip."))))
         open_link(o->url);
 }
 
 // ---- Updates --------------------------------------------------------------------------------------------------------
 static void updates_build(const SarUiBuilder *b, void *user) {
     (void)user;
-    static const char *const channels[] = {"Stable", "Alpha (release candidates too)"};
-    static const char *const modes[] = {"Off", "Tell me", "Install when the game closes"};
     static const char *const mode_values[] = {"off", "check", "install"};
-    static const char *const install[] = {"Install and close the game"};
+    const char *const channels[] = {T(K("sfmp.update.stable", "Stable")), T(K("sfmp.update.alpha", "Alpha (release candidates too)"))};
+    const char *const modes[] = {T(K("sfmp.update.mode_off", "Off")), T(K("sfmp.update.mode_tell", "Tell me")),
+                                 T(K("sfmp.update.mode_install", "Install when the game closes"))};
+    const char *const install[] = {T(K("sfmp.update.install_close", "Install and close the game"))};
     static int asking;
     static UpdateView v;
     if (b->opened) features_updates_begin(), asking = 0;
     update_view(&v);
-    b->section(b, "Updates");
+    b->section(b, T(K("sfmp.nav.updates", "Updates")));
     textf(b, SAR_UI_TONE_NORMAL, "StarFoxMP %s", v.current[0] ? v.current : SFMP_VERSION);
     int mode = is("update", "off") ? 0 : is("update", "install") ? 2 : 1;
-    if (b->row_choice(b, "update.mode", "At each start", "Whether the mod looks for a newer release when the game starts.", modes, 3, &mode) &&
+    if (b->row_choice(b, "update.mode", T(K("sfmp.update.at_start", "At each start")),
+                      T(K("sfmp.update.at_start_desc", "Whether the mod looks for a newer release when the game starts.")), modes, 3,
+                      &mode) &&
         mode >= 0 && mode < 3)
         put("update", mode_values[mode]);
     int channel = v.alpha != 0;
-    if (b->row_choice(b, "update.channel", "Channel", "Alpha also takes release candidates.", channels, 2, &channel))
+    if (b->row_choice(b, "update.channel", T(K("sfmp.update.channel", "Channel")),
+                      T(K("sfmp.update.channel_desc", "Alpha also takes release candidates.")), channels, 2, &channel))
         update_set_alpha(channel == 1);
-    if (b->button(b, "update.check", "Check now", SAR_UI_BUTTON_NORMAL)) update_check();
+    if (b->button(b, "update.check", T(K("sfmp.update.check", "Check now")), SAR_UI_BUTTON_NORMAL)) update_check();
     if (v.checking) {
-        b->busy(b, "Asking for the releases...");
+        b->busy(b, T(K("sfmp.update.asking", "Asking for the releases...")));
         return;
     }
     switch (v.state) {
     case UPDATE_DEV:
-        b->text(b, SAR_UI_TONE_DIM, "A development build: no release to compare it with.");
+        b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.update.dev", "A development build: no release to compare it with.")));
         break;
     case UPDATE_CURRENT:
-        b->text(b, SAR_UI_TONE_OK, "Up to date.");
+        b->text(b, SAR_UI_TONE_OK, T(K("sfmp.update.current", "Up to date.")));
         break;
     case UPDATE_AVAILABLE:
-        textf(b, SAR_UI_TONE_INFO, "StarFoxMP %s is available.", v.latest);
+        SAY(SAR_UI_TONE_INFO, K("sfmp.update.available", "StarFoxMP {version} is available."), "version", v.latest);
         if (v.notes[0]) b->text(b, SAR_UI_TONE_DIM, v.notes);
         if (!v.can_install) {
-            b->text(b, SAR_UI_TONE_DIM, v.has_package ? "The updater is not in the mod's folder: install the release by hand."
-                                                      : "That release has no package the updater takes: install it by hand.");
-        } else if (b->button(b, "update.install", "Install", SAR_UI_BUTTON_PRIMARY)) {
+            b->text(b, SAR_UI_TONE_DIM,
+                    v.has_package ? T(K("sfmp.update.no_updater", "The updater is not in the mod's folder: install the release by hand."))
+                                  : T(K("sfmp.update.no_package", "That release has no package the updater takes: install it by hand.")));
+        } else if (b->button(b, "update.install", T(K("sfmp.update.install", "Install")), SAR_UI_BUTTON_PRIMARY)) {
             if (SAR_UI_HAS(b, SarUiBuilder, ask) && b->ask) asking = 1;
             else update_install();
         }
         break;
     case UPDATE_FAILED:
-        textf(b, SAR_UI_TONE_WARN, "The releases could not be read: %s.", v.error[0] ? v.error : "no answer");
+        SAY(SAR_UI_TONE_WARN, K("sfmp.update.failed", "The releases could not be read: {why}."), "why",
+            v.error[0] ? v.error : T(K("sfmp.update.no_answer", "no answer")));
         break;
     case UPDATE_STARTED:
-        textf(b, SAR_UI_TONE_INFO, "The updater runs: %s is installed when the game has closed.", v.latest);
+        SAY(SAR_UI_TONE_INFO, K("sfmp.update.started", "The updater runs: {version} is installed when the game has closed."), "version",
+            v.latest);
         break;
     case UPDATE_INSTALLED:
-        textf(b, SAR_UI_TONE_OK, "%s is installed: the next start runs it.", v.latest);
+        SAY(SAR_UI_TONE_OK, K("sfmp.update.installed", "{version} is installed: the next start runs it."), "version", v.latest);
         break;
     default:
-        b->text(b, SAR_UI_TONE_DIM, "Not checked yet.");
+        b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.update.not_checked", "Not checked yet.")));
     }
     if (v.error[0] && v.state != UPDATE_FAILED) b->text(b, SAR_UI_TONE_WARN, v.error);
     if (v.checked_at) {
         long long ago = ((long long)time(NULL) - (long long)v.checked_at) / 60;
-        if (ago < 1) b->text(b, SAR_UI_TONE_DIM, "Checked just now.");
-        else textf(b, SAR_UI_TONE_DIM, "Checked %lld min ago.", ago);
+        char minutes[24];
+        if (ago < 1) b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.update.checked_now", "Checked just now.")));
+        else SAY(SAR_UI_TONE_DIM, K("sfmp.update.checked_ago", "Checked {n} min ago."), "n", sfmp_num(minutes, sizeof minutes, ago));
     }
     if (v.online_blocked)
-        textf(b, SAR_UI_TONE_WARN, "%s lets only StarFoxMP %s or newer online.", v.min_server, v.min_version);
+        SAY(SAR_UI_TONE_WARN, K("sfmp.update.min", "{server} lets only StarFoxMP {version} or newer online."), "server", v.min_server,
+            "version", v.min_version);
     if (asking && v.state == UPDATE_AVAILABLE) {
-        char text[200];
-        snprintf(text, sizeof text, "The game closes now, StarFoxMP %s is installed, and the game starts again.", v.latest);
-        int r = b->ask(b, "update.confirm", "Install the update?", text, install, 1, SAR_UI_BUTTON_PRIMARY);
+        char text[512];
+        sfmp_trf(b, text, sizeof text,
+                 K("sfmp.update.confirm_text", "The game closes now, StarFoxMP {version} is installed, and the game starts again."),
+                 "version", v.latest, NULL);
+        int r = b->ask(b, "update.confirm", T(K("sfmp.update.confirm", "Install the update?")), text, install, 1, SAR_UI_BUTTON_PRIMARY);
         if (r) asking = 0;
         if (r == 1) update_install();
     }
@@ -279,16 +310,20 @@ static void updates_build(const SarUiBuilder *b, void *user) {
 static void community_build(const SarUiBuilder *b, void *user) {
     (void)user;
     const char *invite = features_discord();
-    b->section(b, "Community");
+    b->section(b, T(K("sfmp.nav.community", "Community")));
     if (!invite[0]) {
-        b->text(b, SAR_UI_TONE_DIM, "No invitation in this build.");
+        b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.community.none", "No invitation in this build.")));
         return;
     }
-    if (b->card(b, "community.discord", "Join StarFoxMP's Discord",
-                "Find players, ask for help and follow the releases. Opens the invitation in your browser.", NULL, SAR_UI_TONE_INFO))
+    if (b->card(b, "community.discord", T(K("sfmp.community.join", "Join StarFoxMP's Discord")),
+                T(K("sfmp.community.join_desc", "Find players, ask for help and follow the releases. Opens the invitation in your "
+                                                "browser.")),
+                NULL, SAR_UI_TONE_INFO))
         open_link(invite);
     b->text(b, SAR_UI_TONE_DIM, invite);
-    if (b->row_action(b, "community.copy", "Copy the invitation", NULL, "Puts the address on the clipboard.")) copy_text(invite);
+    if (b->row_action(b, "community.copy", T(K("sfmp.community.copy", "Copy the invitation")), NULL,
+                      T(K("sfmp.community.copy_desc", "Puts the address on the clipboard."))))
+        copy_text(invite);
 }
 
 // ---- the first start's question -------------------------------------------------------------------------------------
@@ -297,12 +332,15 @@ static void discord_answer(void *user, const char *id, int32_t answer) {
     if (answer == 0) open_link(features_discord());
 }
 
+// A question is worded when it is sent: in the menu language of that moment.
 int ui_discord_ask(const char *url) {
-    static const char *const answers[] = {"Join the Discord"};
+    const char *const answers[] = {sfmp_tr(NULL, K("sfmp.welcome.join", "Join the Discord"))};
     const SarUiApi *ui = g_ui;
     if (!ui || !url || !url[0] || !SAR_UI_HAS(ui, SarUiApi, ask) || !ui->ask) return 0;
-    SarUiAsk q = {.size = sizeof q, .style = SAR_UI_BUTTON_PRIMARY, .id = "discord", .title = "Welcome to StarFoxMP",
-                  .text = "Players, help and news are on StarFoxMP's Discord. The invitation stays under StarFoxMP > Community.",
+    SarUiAsk q = {.size = sizeof q, .style = SAR_UI_BUTTON_PRIMARY, .id = "discord",
+                  .title = sfmp_tr(NULL, K("sfmp.welcome.title", "Welcome to StarFoxMP")),
+                  .text = sfmp_tr(NULL, K("sfmp.welcome.text", "Players, help and news are on StarFoxMP's Discord. The invitation stays "
+                                                               "under StarFoxMP > Community.")),
                   .answers = answers, .n_answers = 1, .answer = discord_answer};
     return ui->ask(ui->ctx, &q);
 }
@@ -312,6 +350,7 @@ static void on_close(void *user) {
     (void)user;
     g_ui = NULL;   // the registrations are gone; a job that ends later tells nobody
     invite_ui_closed();
+    i18n_closed();
 }
 
 // The entries of the first runtime with the header: a table that ends before them, or lacks one, is not used.
@@ -322,18 +361,21 @@ static int table_ok(const SarUiApi *ui) {
 
 int ui_start(void) {
     static const struct {
-        const char *id, *label;
+        const char *id;
+        SfmpText label;   // the runtime reads the key again in the menu language of each frame
         SarUiBuildFn build;
     } entries[] = {
-        {"online", "Online", online_build},
-        {"servers", "Servers", ui_servers_build},   // ui_online.c
-        {"profile", "Profile", ui_profile_build},   // ui_online.c
-        {"debug", "Debug mode", debug_build},
-        {"bug", "Report a bug", bug_build},
-        {"updates", "Updates", updates_build},
-        {"community", "Community", community_build},
+        {"online", {K("sfmp.nav.online", "Online")}, online_build},
+        {"servers", {K("sfmp.nav.servers", "Servers")}, ui_servers_build},   // ui_online.c
+        {"profile", {K("sfmp.nav.profile", "Profile")}, ui_profile_build},   // ui_online.c
+        {"debug", {K("sfmp.nav.debug", "Debug mode")}, debug_build},
+        {"bug", {K("sfmp.nav.bug", "Report a bug")}, bug_build},
+        {"updates", {K("sfmp.nav.updates", "Updates")}, updates_build},
+        {"community", {K("sfmp.nav.community", "Community")}, community_build},
     };
+    static const SfmpText home_subtitle = {K("sfmp.home.subtitle", "Online play, servers, profile, friends")};
     g_ui = NULL;
+    i18n_start();
     const SarUiApi *ui = sar_ui_get(g_api);
     if (!table_ok(ui)) {
         sfmp_log("ui: this runtime has no \"ui\" extension: StarFoxMP runs from its settings (mod-settings/starfoxmp.ini)");
@@ -347,15 +389,15 @@ int ui_start(void) {
     }
     int n = 0;
     for (size_t i = 0; i < sizeof entries / sizeof entries[0]; i++) {
-        SarUiNavItem e = {.size = sizeof e, .page = PAGE, .id = entries[i].id, .label = entries[i].label, .order = (int32_t)i,
-                          .build = entries[i].build};
+        SarUiNavItem e = {.size = sizeof e, .page = PAGE, .id = entries[i].id, .label = entries[i].label.en, .order = (int32_t)i,
+                          .build = entries[i].build, .label_key = entries[i].label.key};
         n += ui->nav_item(ui->ctx, &e) != 0;
     }
     SarUiTab tab = {.size = sizeof tab, .where = SAR_UI_TAB_OVERLAY, .id = "starfoxmp", .title = "StarFoxMP", .page = PAGE};
     int tabbed = ui->tab(ui->ctx, &tab);
     if (ui->home_item) {   // the start screen's dock, once it loads plugins; the game's menu shows none
         SarUiHomeItem home = {.size = sizeof home, .kind = SAR_UI_HOME_DOCK, .id = "starfoxmp", .title = "StarFoxMP",
-                              .subtitle = "Online play, servers, profile, friends", .page = PAGE};
+                              .subtitle = home_subtitle.en, .page = PAGE, .subtitle_key = home_subtitle.key};
         ui->home_item(ui->ctx, &home);
     }
     g_friend_note.text[0] = 0;

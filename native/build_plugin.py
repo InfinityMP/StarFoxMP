@@ -4,7 +4,7 @@
     python native/build_plugin.py [--target windows|linux|all] [--package] [--install GAMEDIR] [--debug] [--dev-key PUB]
     python native/build_plugin.py --test
 
-Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.so, and the mod's updater:
+Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.so, i18n/<lang>.json, and the mod's updater:
 starfoxmp-updater.exe, or starfoxmp-updater with starfoxmp-updater.sh on Linux) and, with --package,
 native/build/starfoxmp-mod-<version>.zip, which extracts into SpaceAnimalsRecomp's mods folder and is the asset the
 updater downloads. --install copies the mod folder into <GAMEDIR>/mods/. --test builds and runs the plugin's tests
@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -40,11 +41,13 @@ sys.path.insert(0, str(CORE_DIR))
 import modcore  # noqa: E402
 
 MOD_ID = "starfoxmp"
+MOD_NAME = "StarFoxMP"
+RUNTIME_NAME = "SpaceAnimalsRecomp"
 # StarFoxMP's names in the mod core (npln/mod-core/src/product.h)
-PRODUCT = modcore.product_defines(id=MOD_ID, name="StarFoxMP", repo="InfinityMP/starfoxmp", env="SFMP",
-                                  runtime="SpaceAnimalsRecomp")
+PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo="InfinityMP/starfoxmp", env="SFMP",
+                                  runtime=RUNTIME_NAME)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
-           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "core_host.c"]
+           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "i18n.c", "core_host.c"]
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 INCLUDE = ["-I", str(modcore.SRC)]
@@ -124,6 +127,143 @@ def build(zig, target, debug):
     print("built", out, out.stat().st_size, "bytes")
 
 
+# ---- the catalogs (sar_ui.h, "Languages") --------------------------------------------------------------------------
+I18N = HERE / "package" / "i18n"
+# every menu language of the runtime: a catalog of another name is never read
+LANGUAGES = ["en", "ja", "fr", "de", "it", "es", "nl", "pt", "pt-BR", "ru", "zh-Hans", "zh-Hant", "ko", "es-419", "ca", "gl",
+             "eu", "pl", "tr", "uk", "th", "vi", "id", "ar", "hi"]
+KEY_RULE = re.compile(r"[A-Za-z0-9._\-:/]{1,63}")
+TEXT_MAX, FILE_MAX, ENTRIES_MAX = 4095, 1 << 20, 8192
+C_STRING = r'"(?:[^"\\\n]|\\.)*"'
+MOD_TEXT = re.compile(r'\bK(?:_EN)?\(\s*(%s)\s*,\s*((?:%s\s*)+)\)' % (C_STRING, C_STRING))
+CORE_TEXT = re.compile(r'\bTR\(\s*(%s)\s*,\s*((?:(?:%s|NPLN_[A-Z_]+)\s*)+)\)' % (C_STRING, C_STRING))
+HOLE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
+CONVERSION = re.compile(r"%(?:%|[-+ #0-9.hlzjt]*[A-Za-z])")
+CORE_NAMES = {"NPLN_PRODUCT_NAME": MOD_NAME, "NPLN_PRODUCT_ID": MOD_ID, "NPLN_RUNTIME_NAME": RUNTIME_NAME}
+
+
+def c_text(literals, where):
+    """The text of adjacent C string literals (and the mod core's name macros)."""
+    out = []
+    for part in re.findall(r"%s|NPLN_[A-Z_]+" % C_STRING, literals):
+        if not part.startswith('"'):
+            if part not in CORE_NAMES:
+                sys.exit(f"{where}: {part} in a text: build_plugin.py does not know its value")
+            out.append(CORE_NAMES[part])
+            continue
+
+        def escape(m):
+            c = m.group(1)
+            if c not in '"\\n\'':
+                sys.exit(f"{where}: \\{c} in a text: write the character itself")
+            return "\n" if c == "n" else c
+        out.append(re.sub(r"\\(.)", escape, part[1:-1]))
+    return "".join(out)
+
+
+def source_texts():
+    """({key: English}, the keys that are the mod core's): every text of the sources, as the catalogs name it."""
+    texts, core = {}, set()
+    files = [(f, MOD_TEXT, "") for f in sorted(SRC.glob("*.[ch]"))]
+    files += [(f, CORE_TEXT, "npln.") for f in sorted(modcore.SRC.rglob("*.c"))]
+    for path, pattern, prefix in files:
+        # without the lines that are comments (their examples), line for line
+        source = re.sub(r"(?m)^[ \t]*//.*$", "", path.read_text(encoding="utf-8"))
+        for m in pattern.finditer(source):
+            where = f"{path.name}:{source.count(chr(10), 0, m.start()) + 1}"
+            key, text = prefix + c_text(m.group(1), where), c_text(m.group(2), where)
+            if not KEY_RULE.fullmatch(key) or not (prefix or key.startswith("sfmp.")):
+                sys.exit(f"{where}: {key!r} is no key of the mod's catalogs (sfmp.*, at most 63 of letters, digits and . _ - : /)")
+            if texts.setdefault(key, text) != text:
+                sys.exit(f"{where}: {key} has two English texts: {texts[key]!r} and {text!r}")
+            if prefix:
+                core.add(key)
+    return texts, core
+
+
+def read_catalog(path):
+    raw = path.read_bytes()
+    if len(raw) > FILE_MAX:
+        sys.exit(f"{path.name}: {len(raw)} bytes, over the runtime's {FILE_MAX}")
+    if raw.startswith(b"\xef\xbb\xbf"):
+        sys.exit(f"{path.name}: starts with a byte order mark")
+
+    def pairs(items):
+        seen = {}
+        for k, v in items:
+            if k in seen:
+                sys.exit(f"{path.name}: {k} is there twice")
+            seen[k] = v
+        return seen
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs)
+    except (UnicodeDecodeError, ValueError) as e:
+        sys.exit(f"{path.name}: not UTF-8 JSON: {e}")
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        sys.exit(f"{path.name}: not one flat object of strings")
+    if len(data) > ENTRIES_MAX:
+        sys.exit(f"{path.name}: {len(data)} entries, over the runtime's {ENTRIES_MAX}")
+    return data
+
+
+def check_catalogs():
+    """Every catalog against the sources and the runtime's rules; exits with every fault named. Returns the languages
+    there are, in the runtime's order."""
+    texts, core = source_texts()
+    faults = []
+    names = sorted(p.name for p in I18N.glob("*")) if I18N.is_dir() else []
+    for name in names:
+        if not name.endswith(".json") or name[:-5] not in LANGUAGES:
+            faults.append(f"{name}: not <lang>.json of a menu language of the runtime ({' '.join(LANGUAGES)})")
+    if "en.json" not in names:
+        sys.exit(f"{I18N}: no en.json")
+    if faults:
+        sys.exit("\n".join(faults))
+    en = read_catalog(I18N / "en.json")
+    for key in sorted(set(texts) - set(en)):
+        faults.append(f"en.json: {key} is missing: {json.dumps(texts[key], ensure_ascii=False)}")
+    for key in sorted(set(en) - set(texts)):
+        faults.append(f"en.json: {key} is no text of the sources")
+    for key, text in en.items():
+        if key not in texts:
+            continue
+        if key not in core and text != texts[key]:
+            faults.append(f"en.json: {key} is not the sources' text: {json.dumps(texts[key], ensure_ascii=False)}")
+        if key in core and CONVERSION.findall(text) != CONVERSION.findall(texts[key]):
+            faults.append(f"en.json: {key} does not have the conversions of the mod core's text: {texts[key]!r}")
+    languages = [lang for lang in LANGUAGES if f"{lang}.json" in names]
+    for lang in languages:
+        catalog = en if lang == "en" else read_catalog(I18N / f"{lang}.json")
+        for key in sorted(set(en) - set(catalog)):
+            faults.append(f"{lang}.json: {key} is missing (\"\" for a text not translated yet)")
+        for key in sorted(set(catalog) - set(en)):
+            faults.append(f"{lang}.json: {key} is not in en.json")
+        for key, text in catalog.items():
+            if not KEY_RULE.fullmatch(key):
+                faults.append(f"{lang}.json: {key!r} is no key")
+            if len(text.encode("utf-8")) > TEXT_MAX:
+                faults.append(f"{lang}.json: {key} is over {TEXT_MAX} bytes")
+            if key not in en or (not text and lang != "en"):
+                continue
+            if not text:
+                faults.append(f"en.json: {key} is empty")
+            if sorted(HOLE.findall(text)) != sorted(HOLE.findall(en[key])):
+                faults.append(f"{lang}.json: {key} does not have the places of the English text: {' '.join(HOLE.findall(en[key])) or 'none'}")
+            if key in core and CONVERSION.findall(text) != CONVERSION.findall(en[key]):
+                faults.append(f"{lang}.json: {key} does not have the conversions of the English text, in its order: "
+                              f"{' '.join(CONVERSION.findall(en[key])) or 'none'}")
+            if key not in core and "\n" in text:
+                faults.append(f"{lang}.json: {key} has a line break")
+            # the runtime shapes no text: Arabic is stored joined (Presentation Forms-B), Hindi as the font's syllables
+            if re.search("[\u0621-\u064a\u0671-\u06d3]", text):
+                faults.append(f"{lang}.json: {key} has Arabic letters that are not joined (Arabic Presentation Forms)")
+            if re.search("[\u0900-\u097f]", text):
+                faults.append(f"{lang}.json: {key} has Devanagari letters, which the runtime cannot join")
+    if faults:
+        sys.exit("\n".join(faults))
+    return languages
+
+
 def stage():
     mod = BUILD / "mods" / MOD_ID
     mod.mkdir(parents=True, exist_ok=True)
@@ -144,6 +284,11 @@ def stage():
         p = HERE / "package" / extra
         if p.exists():
             shutil.copy2(p, mod / extra)
+    catalogs = check_catalogs()   # the texts in the runtime's menu languages: mods/starfoxmp/i18n/<lang>.json
+    (mod / "i18n").mkdir(exist_ok=True)
+    for lang in catalogs:
+        shutil.copy2(I18N / f"{lang}.json", mod / "i18n" / f"{lang}.json")
+    print("catalogs", len(catalogs), "languages:", " ".join(catalogs))
     return mod
 
 
@@ -176,6 +321,8 @@ def make(zig, targets, debug=False, dev_key=None):
 
 
 def test(zig):
+    catalogs = check_catalogs()
+    print(f"catalogs: OK ({len(catalogs)} languages, {len(source_texts()[0])} keys)", flush=True)
     BUILD.mkdir(exist_ok=True)
     exe = BUILD / ("test_plugin.exe" if sys.platform == "win32" else "test_plugin")
     core, libs = core_sources(modcore.host())

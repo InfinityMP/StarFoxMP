@@ -1315,9 +1315,11 @@ static int fu_page(void *ctx, const SarUiPage *p) {
     snprintf(g_page_id, sizeof g_page_id, "%s", p->id);
     return p->size == sizeof *p && p->layout == SAR_UI_LAYOUT_SIDEBAR_CONTENT && p->title != NULL;
 }
+static int g_nav_keys;   // the entries whose label has a key of the mod's catalogs
 static int fu_nav_item(void *ctx, const SarUiNavItem *n) {
     (void)ctx;
     if (g_nnav == 16 || strcmp(n->page, g_page_id) || !n->build || !n->label) return 0;
+    g_nav_keys += n->label_key && !strncmp(n->label_key, "sfmp.nav.", 9);
     snprintf(g_nav[g_nnav].id, sizeof g_nav[0].id, "%s", n->id);
     g_nav[g_nnav].build = n->build;
     g_nav[g_nnav++].user = n->user;
@@ -1341,6 +1343,48 @@ static int fu_ask(void *ctx, const SarUiAsk *a) {
     g_ask_cb = a->answer;
     return a->n_answers >= 1 && a->n_answers <= 4 && a->title && a->text;
 }
+// A runtime with the mod's catalogs (sar_ui.h "Languages"): a few keys in "another language"; the others are not there.
+static const char *fu_text(void *ctx, const char *key, const char *fallback) {
+    static const char *const kCatalog[][2] = {
+        {"sfmp.online.off", "JOGO OFFLINE"},
+        {"sfmp.community.notice", "Discord ({url}) StarFoxMP"},
+        {"sfmp.srv.no_directory", "SEM LISTA: {provider}"},
+        {"npln.update.feed_http", "Lista: HTTP %d."},
+        {"npln.update.install_failed", "Falhou: %s"},   // a conversion the English text has not
+    };
+    (void)ctx;
+    for (size_t i = 0; key && i < sizeof kCatalog / sizeof kCatalog[0]; i++)
+        if (!strcmp(key, kCatalog[i][0])) return kCatalog[i][1];
+    return fallback;
+}
+static size_t fu_format(void *ctx, const char *key, const char *fallback, const char *const *names, const char *const *values, int n,
+                        char *out, size_t cap) {
+    const char *text = fu_text(ctx, key, fallback);
+    size_t k = 0;
+    while (text && *text && k + 1 < cap) {
+        const char *with = NULL;
+        for (int i = 0; *text == '{' && i < n && !with; i++) {
+            size_t len = strlen(names[i]);
+            if (!strncmp(text + 1, names[i], len) && text[1 + len] == '}') with = values[i], text += len + 2;
+        }
+        if (!with) { out[k++] = *text++; continue; }
+        while (*with && k + 1 < cap) out[k++] = *with++;
+    }
+    out[k] = 0;
+    return k;
+}
+static const char *fb_tr(const SarUiBuilder *b, const char *key, const char *fallback) { (void)b; return fu_text(NULL, key, fallback); }
+static const char *fb_trf(const SarUiBuilder *b, const char *key, const char *fallback, const char *const *names,
+                          const char *const *values, int n) {
+    static char out[4][1024];
+    static int at;
+    (void)b;
+    at = (at + 1) % 4;
+    fu_format(NULL, key, fallback, names, values, n, out[at], sizeof out[at]);
+    return out[at];
+}
+static int g_catalogs;   // the builds are a runtime's with catalogs
+
 static const void *fk_extension(const char *name, uint32_t version) {
     return g_ui_on && !strcmp(name, SAR_UI_EXT_NAME) && version == SAR_UI_VERSION ? &g_ui_fake : NULL;
 }
@@ -1427,6 +1471,7 @@ static void ui_build(const char *id, int opened) {
     b.row_action = fb_row_action; b.button = fb_button; b.card = fb_card;
     b.list_begin = fb_list_begin; b.list_item = fb_list_item; b.list_item2 = fb_list_item2; b.list_end = fb_list_end;
     b.ask = fb_ask;
+    if (g_catalogs) b.tr = fb_tr, b.trf = fb_trf;
     memset(&g_built, 0, sizeof g_built);
     g_text[0] = g_asked[0] = 0;
     int found = 0;
@@ -1449,7 +1494,7 @@ static void ui_reset(void) {
     g_ui_fake.invalidate = fu_invalidate; g_ui_fake.on_close = fu_on_close;
     g_ui_fake.open_url = fu_open_url; g_ui_fake.clipboard_set = fu_clipboard_set; g_ui_fake.ask = fu_ask;
     g_ui_on = 1;
-    g_nnav = g_npages = g_ntabs = g_nhome = g_nasked = g_invalidated = 0;
+    g_nnav = g_npages = g_ntabs = g_nhome = g_nasked = g_invalidated = g_nav_keys = g_catalogs = 0;
     g_page_id[0] = g_tab_page[0] = g_ask_id[0] = g_opened_url[0] = g_clip[0] = 0;
     g_ask_cb = NULL; g_ui_close = NULL;
     set("mode", "trace");
@@ -1458,6 +1503,7 @@ static void ui_reset(void) {
 // ui.c: the page is registered where the runtime has the "ui" extension, each section builds, and what the player
 // does on it reaches the settings and the modules; without the extension the mod loads as before.
 int seat_friend_add(const char *name);
+const char *npln_tr(const char *key, const char *en);
 static void test_ui(void) {
 #ifdef _WIN32
     _putenv("SFMP_UPDATE_API=http://127.0.0.1:9");   // no release list from GitHub, whatever a test presses
@@ -1585,6 +1631,28 @@ static void test_ui(void) {
     ui_build("community", 1);
     CHECK(g_opened_url[0] == 0 && strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
     if (g_ui_close) g_ui_close(NULL);
+    // a runtime with the mod's catalogs: a text of the catalog is shown, in a build and in a notice, with its places
+    // filled; a key the catalog lacks keeps its English text; the entries carry their keys; the mod core's texts are
+    // the catalog's only with the conversions of the English ones
+    char line[64];
+    CHECK(sfmp_trf(NULL, line, sizeof line, "sfmp.none", "A {a} B {b} {c}", "a", "1", "b", "2", NULL) == 11 && !strcmp(line, "A 1 B 2 {c}"));
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("mode", "trace");
+    g_ui_fake.text = fu_text; g_ui_fake.format = fu_format;
+    g_catalogs = 1;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 7 && g_nav_keys == 7);
+    CHECK(strstr(g_notice, "Discord (https://discord.gg/CE4yubxBR4) StarFoxMP") != NULL);
+    ui_build("online", 1);
+    CHECK(strstr(g_text, "JOGO OFFLINE") != NULL && strstr(g_text, "Online play is off") == NULL && strstr(g_text, "Add friend") != NULL);
+    ui_build("servers", 1);
+    CHECK(strstr(g_text, "SEM LISTA: StarFoxMP") != NULL && strstr(g_text, "Choose your provider") != NULL);
+    static const char kHttp[] = "The release list could not be read (HTTP %d). Try again later.", kFailed[] = "The update could not be installed.";
+    CHECK(!strcmp(npln_tr("update.feed_http", kHttp), "Lista: HTTP %d.") && npln_tr("update.install_failed", kFailed) == kFailed);
+    CHECK(npln_tr("update.feed_bad", kFailed) == kFailed);
+    if (g_ui_close) g_ui_close(NULL);
+    CHECK(sfmp_tr(NULL, "sfmp.online.off", kFailed) == kFailed);   // the UI closed: the English text again
 }
 
 #include "test_invite.h"
