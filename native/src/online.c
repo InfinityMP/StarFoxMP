@@ -157,7 +157,46 @@ static uint64_t quiet_event(SarCpu *c, int which) {
     return ev;
 }
 static void ov_friends_queue_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_FRIENDS_QUEUE)); }
-static void ov_friend_invite_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_FRIEND_INVITE)); }
+// Invitations (invite.c carries them through the seat server). The game polls the event each frame from its own
+// thread, so it is raised here while one waits, and cleared (manual clear) once the queue is empty.
+static _Alignas(16) unsigned char g_own_uid[16];
+static atomic_int g_has_uid;
+static uint64_t g_clear_event;
+static void ov_friend_invite_event(SarCpu *c) {
+    uint64_t ev = quiet_event(c, EV_FRIEND_INVITE);
+    if (invite_pending() && g_signal_event) g_api->call(c, g_signal_event, 1, ev);
+    ret_x(c, ev);
+}
+// TryPopFriendInvitationNotificationInfo(Uid *out, size_t *out_size, void *buf, size_t cap) -> bool
+static void ov_friend_invite_pop(SarCpu *c) {
+    unsigned char *uid = arg_p(c, 0), *buf = arg_p(c, 2);
+    uint64_t *out_size = arg_p(c, 1);
+    uint64_t cap = arg_x(c, 3);
+    unsigned char data[INVITE_DATA_MAX];
+    size_t len = buf && cap ? invite_pop(data, sizeof data) : 0;
+    if (!len) {
+        if (g_clear_event) g_api->call(c, g_clear_event, 1, quiet_event(c, EV_FRIEND_INVITE));
+        ret_x(c, 0);
+        return;
+    }
+    if (len > cap) len = (size_t)cap;
+    memcpy(buf, data, len);
+    if (out_size) *out_size = len;
+    if (uid && atomic_load(&g_has_uid)) memcpy(uid, g_own_uid, 16);
+    sfmp_log("invite: handed to the game (%zu bytes)", len);
+    if (!invite_pending() && g_clear_event) g_api->call(c, g_clear_event, 1, quiet_event(c, EV_FRIEND_INVITE));
+    ret_x(c, 1);
+}
+// StartFriendInvitation(uid, count, desc, appdata, size): the system's friend picker; the mod invites every friend.
+static void ov_start_friend_invite(SarCpu *c) {
+    invite_send(arg_p(c, 3), (size_t)arg_x(c, 4));
+    ret_x(c, 0);
+}
+// StartSendingFriendInvitation(uid, ids, n, desc, appdata, size): given friends; the mod invites every friend.
+static void ov_send_friend_invite(SarCpu *c) {
+    invite_send(arg_p(c, 4), (size_t)arg_x(c, 5));
+    ret_x(c, 0);
+}
 static void ov_purchased_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_PURCHASED)); }
 static void ov_streamplay_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_STREAMPLAY)); }
 // NotificationQueue::Pop: nothing queued (0x279, what the SDK answers for a queue it has not set up)
@@ -580,7 +619,11 @@ static void ov_game_log(SarCpu *c) {
 static atomic_ullong g_platform;
 static void ov_friends_queue_init(SarCpu *c) {
     uint64_t uid = arg_x(c, 1);
-    if (uid) atomic_store(&g_platform, uid - 0x18350);
+    if (uid) {
+        atomic_store(&g_platform, uid - 0x18350);
+        memcpy(g_own_uid, (const void *)(uintptr_t)uid, 16);
+        atomic_store(&g_has_uid, 1);
+    }
     ret_x(c, 0);
 }
 static int guest_ok(uint64_t p) { return p >= 0x7000000000ull && p < 0x8000000000ull && !(p & 3); }
@@ -716,7 +759,13 @@ static const Reg kRegs[] = {
     {"_ZN2nn7friends17NotificationQueue3PopEPNS0_16NotificationInfoE", ov_friends_queue_pop},
     {"_ZN2nn7friends17NotificationQueue8FinalizeEv", ov_void},
     {"_ZN2nn7friends36GetFriendInvitationNotificationEventEv", ov_friend_invite_event},
-    {"_ZN2nn7friends38TryPopFriendInvitationNotificationInfoEPNS_7account3UidEPmPvm", ov_false},
+    {"_ZN2nn7friends38TryPopFriendInvitationNotificationInfoEPNS_7account3UidEPmPvm", ov_friend_invite_pop},
+    // GameShare guests' motion states: the SDK reads the streamplay HID shared memory, which the runtime never maps
+    // (an access violation at 0x7e008 in GetGuestJcmsStates). There are no guests: no states.
+    {"_ZN2nn10streamplay18GetGuestJcmsStatesEPNS0_14GuestJcmsStateEiRKNS0_15GuestJcmsHandleE", ov_false},
+    {"_ZN2nn10streamplay27GetGuestSixAxisSensorStatesEPNS0_23GuestSixAxisSensorStateEiRKNS0_24GuestSixAxisSensorHandleE", ov_false},
+    {"_ZN2nn7friends21StartFriendInvitationERKNS_7account3UidEiRKNS0_37FriendInvitationGameModeDescriptionV2EPKvm", ov_start_friend_invite},
+    {"_ZN2nn7friends28StartSendingFriendInvitationERKNS_7account3UidEPKNS1_23NetworkServiceAccountIdEiRKNS0_37FriendInvitationGameModeDescriptionV2EPKvm", ov_send_friend_invite},
     {"_ZN2nn2ec17GetPurchasedEventEv", ov_purchased_event},
     {"_ZN2nn2ec20PopPurchasedItemInfoEPNS0_17PurchasedItemInfoE", ov_false},
     {"_ZN2nn10streamplay30GetConnectionStateChangedEventEv", ov_streamplay_event},
@@ -775,6 +824,7 @@ static void resolve_events(void *user) {
     g_create_event = sfmp_sym("_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb");
     g_signal_event = sfmp_sym("_ZN2nn2os17SignalSystemEventEPNS0_15SystemEventTypeE");
     g_destroy_event = sfmp_sym("_ZN2nn2os18DestroySystemEventEPNS0_15SystemEventTypeE");
+    g_clear_event = sfmp_sym("_ZN2nn2os16ClearSystemEventEPNS0_15SystemEventTypeE");
     g_send_fn = sfmp_sym("nnsocketSend");
     g_recv_fn = sfmp_sym("nnsocketRecv");
     g_errno_fn = sfmp_sym("nnsocketGetLastErrno");

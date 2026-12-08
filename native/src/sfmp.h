@@ -75,6 +75,15 @@ void autopilot_install(void);
 int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)
 int seat_ticket_wait(int ms);      // 1 once the seat's ticket is in g_cfg.ticket; 0 at once without a seat server
 void seat_stop(void);
+int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap);   // 1 once seated
+// invite.c: game invitations between friends through the seat server
+#define INVITE_DATA_MAX 0x100
+int invite_start(void);
+void invite_stop(void);
+void invite_send(const void *data, size_t len);     // the game's invitation app data, to every friend
+int invite_pending(void);                            // an invitation has arrived
+size_t invite_pop(void *out, size_t cap);            // the oldest one (0: none)
+int invite_parse(const char *body, void (*each)(const char *from, const unsigned char *data, size_t len));
 int autopilot_parse(const char *line);
 // hostmap.c
 typedef enum {

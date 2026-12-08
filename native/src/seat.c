@@ -178,6 +178,14 @@ int seat_start(void) {
 }
 
 // The game's sign-in asks for the account's token: with a seat server, it waits (up to ms) for the seat's ticket.
+int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap) {
+    if (!atomic_load(&g_ready) || !g_name[0] || !g_pin[0]) return 0;
+    snprintf(base, bcap, "%s", g_base);
+    snprintf(name, ncap, "%s", g_name);
+    snprintf(pin, pcap, "%s", g_pin);
+    return 1;
+}
+
 int seat_ticket_wait(int ms) {
     if (!g_thread) return 0;
     for (int t = 0; t < ms && !atomic_load(&g_ready); t += 50) plat_sleep_ms(50);
