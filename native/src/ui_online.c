@@ -932,7 +932,9 @@ static void step_header(const SarUiBuilder *b, int step) {
     b->section(b, text_of(b, &kStep[step]));
     sfmp_trf(b, of, sizeof of, K("sfmp.setup.step", "Step {n} of 4"), "n", sfmp_num(n, sizeof n, step + 1), NULL);
     if (SAR_UI_HAS(b, SarUiBuilder, progress) && b->progress) {
-        b->progress(b, of, (float)(step + 1) / 4, "", SAR_UI_TONE_NORMAL);
+        char count[8];   // short, as the text column is narrow ("" would draw the runtime's "42 %")
+        snprintf(count, sizeof count, "%d/4", step + 1);
+        b->progress(b, of, (float)(step + 1) / 4, count, SAR_UI_TONE_NORMAL);
     } else {
         snprintf(line, sizeof line, "%s: %s", of, text_of(b, &kStep[step]));
         b->text(b, SAR_UI_TONE_INFO, line);
