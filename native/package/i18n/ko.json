@@ -31,7 +31,6 @@
  "sfmp.community.join": "StarFoxMP Discord 참가",
  "sfmp.community.join_desc": "함께할 플레이어를 찾고, 도움을 받고, 새 릴리스 소식을 확인하세요. 브라우저에서 초대 링크를 엽니다.",
  "sfmp.community.none": "이 빌드에는 초대 링크가 없습니다.",
- "sfmp.community.notice": "StarFoxMP: Discord 커뮤니티에 참가해 보세요. {url}",
  "sfmp.conn.address": "주소",
  "sfmp.conn.compat": "호환성",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} 버전으로 플레이할 수 있습니다",

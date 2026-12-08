@@ -200,12 +200,9 @@ void features_start(void) {
         update_check_once();
     }
 
-    if (DISCORD_INVITE[0] && !is("discord_shown", "1")) {
-        sfmp_log("community: join StarFoxMP's Discord at %s", DISCORD_INVITE);
-        sfmp_notice(10, K("sfmp.community.notice", "StarFoxMP: join the community on Discord, {url}"), "url", DISCORD_INVITE, NULL);
-        ui_discord_ask(DISCORD_INVITE);   // and, with the runtime's menu, a question there (F1)
-        host_set(NULL, "discord_shown", "1");
-    }
+    // The Discord welcome is asked the first time the player opens the ONLINE tab (ui_discord_first_visit), never at
+    // the start: here only the log names the invitation.
+    if (DISCORD_INVITE[0]) sfmp_log("community: StarFoxMP's Discord is %s", DISCORD_INVITE);
 }
 
 // The runtime's log of this run (cfg RECOMP_LOG_PATH: honours --log, so instance 2's own file) goes first; the

@@ -134,7 +134,8 @@ void sfmp_notice(int seconds, const char *key, const char *en, ...) __attribute_
 const char *sfmp_num(char *buf, size_t cap, long long value);   // a number as a value of sfmp_trf
 // ui.c: the mod's page in the runtime's menu (extension "ui"). 1 registered; 0 on a runtime without the extension.
 int ui_start(void);
-int ui_discord_ask(const char *url);      // the first start's question; 1 asked, 0 without the extension's ask
+int ui_discord_ask(const char *url);      // the Discord welcome; 1 asked, 0 without the extension's ask
+void ui_discord_first_visit(void);        // asks it once, the first time the ONLINE tab is opened
 // autopilot.c: development input from <mod_dir>/autopilot-<N>.txt (setting autopilot = 1)
 void autopilot_install(void);
 int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)

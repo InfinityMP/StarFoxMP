@@ -946,10 +946,8 @@ static void test_features(void) {
     set("update", "off");
     set("mode", "trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    if (DISCORD_INVITE_SET) {
-        CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
-        CHECK(setting_is("discord_shown", "1"));
-    }
+    // nothing about Discord at the start: the welcome waits for the first visit to the ONLINE tab
+    CHECK(strstr(g_notice, "Discord") == NULL && !setting_is("discord_shown", "1"));
     g_notice[0] = 0;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(strstr(g_notice, "Discord") == NULL);          // once only
@@ -1687,8 +1685,13 @@ static void test_ui(void) {
         for (int i = 0; i < g_npages; i++) drawer += !strcmp(g_pages[i].id, "sfmp.friends") && g_pages[i].present == SAR_UI_PRESENT_DRAWER;
         CHECK(drawer == 1);
     }
+    // the welcome is not asked at the start, nor shown as a notice; the first build of the tab asks it, once
+    CHECK(g_nasked == 0 && !setting_is("discord_shown", "1") && strstr(g_notice, "Discord") == NULL);
+    ui_build("setup", 1);
     CHECK(g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
-    CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+    ui_build("setup", 0);
+    ui_build("setup", 1);
+    CHECK(g_nasked == 1);
     if (g_ask_cb) {
         g_ask_cb(NULL, "discord", -1);   // dismissed: nothing opens
         CHECK(g_opened_url[0] == 0);
@@ -1803,7 +1806,7 @@ static void test_ui(void) {
     set("mode", "trace");
     g_ui_fake.size = offsetof(SarUiApi, data_dir);
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 6 && g_nnav == 9 && g_nasked == 0);
-    CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+    CHECK(strstr(g_notice, "Discord") == NULL);   // no welcome at the start, as a notice either
     g_notice[0] = 0;
     g_press = "community.discord";
     ui_build("community", 1);
@@ -1826,7 +1829,6 @@ static void test_ui(void) {
     g_ui_fake.text = fu_text; g_ui_fake.format = fu_format;
     g_catalogs = 1;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 9 && g_nav_keys == 9);
-    CHECK(strstr(g_notice, "Discord (https://discord.gg/CE4yubxBR4) StarFoxMP") != NULL);
     CHECK(step_until(UI_STEP_PROVIDER));
     ui_build("setup", 1);
     CHECK(strstr(g_text, "QUEM OPERA OS SERVIDORES") != NULL && strstr(g_text, "A provider runs") == NULL &&

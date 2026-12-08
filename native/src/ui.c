@@ -310,6 +310,14 @@ int ui_discord_ask(const char *url) {
     return ui->ask(ui->ctx, &q);
 }
 
+// The welcome comes once, the first time the player opens the ONLINE tab: not at the game's start, not with every
+// overlay. Called from the tab's start entries (Get connected, Connection).
+void ui_discord_first_visit(void) {
+    const char *url = features_discord();
+    if (!url || !url[0] || is("discord_shown", "1")) return;
+    if (ui_discord_ask(url)) put("discord_shown", "1");
+}
+
 // ---- registration ---------------------------------------------------------------------------------------------------
 enum { SHOW_ALWAYS, SHOW_SETUP, SHOW_CONNECTED };
 static const struct Entry {

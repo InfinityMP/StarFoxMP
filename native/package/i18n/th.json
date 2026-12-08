@@ -31,7 +31,6 @@
  "sfmp.community.join": "เข้าร่วม Discord ของ StarFoxMP",
  "sfmp.community.join_desc": "หาเพื่อนเล่น ขอความช่วยเหลือ และติดตามเวอร์ชันใหม่ เปิดลิงก์เชิญในเบราว์เซอร์ของคุณ",
  "sfmp.community.none": "บิลด์นี้ไม่มีลิงก์เชิญ",
- "sfmp.community.notice": "StarFoxMP: เข้าร่วมชุมชนบน Discord ได้ที่ {url}",
  "sfmp.conn.address": "ที่อยู่",
  "sfmp.conn.compat": "ความเข้ากันได้",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} เล่นที่นี่ได้",

@@ -31,7 +31,6 @@
  "sfmp.community.join": "加入 StarFoxMP 的 Discord",
  "sfmp.community.join_desc": "寻找玩家、寻求帮助、关注新版本。会在浏览器中打开邀请链接。",
  "sfmp.community.none": "此版本不含邀请链接。",
- "sfmp.community.notice": "StarFoxMP: 欢迎加入 Discord 社区，{url}",
  "sfmp.conn.address": "地址",
  "sfmp.conn.compat": "兼容性",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} 可以在这里游玩",

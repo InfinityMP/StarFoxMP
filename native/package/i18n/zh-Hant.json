@@ -31,7 +31,6 @@
  "sfmp.community.join": "加入 StarFoxMP 的 Discord",
  "sfmp.community.join_desc": "尋找玩家、尋求協助、追蹤新版本。會在瀏覽器中開啟邀請連結。",
  "sfmp.community.none": "這個版本不含邀請連結。",
- "sfmp.community.notice": "StarFoxMP: 歡迎加入 Discord 社群，{url}",
  "sfmp.conn.address": "位址",
  "sfmp.conn.compat": "相容性",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} 可以在這裡遊玩",

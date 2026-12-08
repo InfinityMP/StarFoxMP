@@ -31,7 +31,6 @@
  "sfmp.community.join": "Dołącz do serwera Discord StarFoxMP",
  "sfmp.community.join_desc": "Znajdź graczy, poproś o pomoc i śledź nowe wydania. Zaproszenie otworzy się w przeglądarce.",
  "sfmp.community.none": "Ta kompilacja nie zawiera zaproszenia.",
- "sfmp.community.notice": "StarFoxMP: dołącz do społeczności na serwerze Discord, {url}",
  "sfmp.conn.address": "Adres",
  "sfmp.conn.compat": "Zgodność",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} może tu grać",

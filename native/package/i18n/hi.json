@@ -31,7 +31,6 @@
  "sfmp.community.join": "StarFoxMP के Discord से जुड़ें",
  "sfmp.community.join_desc": "खिलाड़ी ढूँढें, मदद माँगें और नई रिलीज़ की ख़बर पाएँ. इनवाइट लिंक आपके ब्राउज़र में खुलता है.",
  "sfmp.community.none": "इस बिल्ड में कोई इनवाइट लिंक नहीं है.",
- "sfmp.community.notice": "StarFoxMP: Discord पर कम्युनिटी से जुड़ें, {url}",
  "sfmp.conn.address": "एड्रेस",
  "sfmp.conn.compat": "संगतता",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} से यहाँ खेला जा सकता है",

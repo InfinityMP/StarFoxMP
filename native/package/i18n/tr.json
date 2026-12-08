@@ -31,7 +31,6 @@
  "sfmp.community.join": "StarFoxMP Discord'una katıl",
  "sfmp.community.join_desc": "Oyuncu bul, yardım iste ve yeni sürümleri takip et. Davet tarayıcında açılır.",
  "sfmp.community.none": "Bu derlemede davet yok.",
- "sfmp.community.notice": "StarFoxMP: Discord'daki topluluğa katıl, {url}",
  "sfmp.conn.address": "Adres",
  "sfmp.conn.compat": "Uyumluluk",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} burada oynayabilir",

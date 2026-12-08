@@ -31,7 +31,6 @@
  "sfmp.community.join": "انضم إلى مجتمع StarFoxMP على Discord",
  "sfmp.community.join_desc": "ابحث عن لاعبين واطلب المساعدة وتابع الإصدارات الجديدة. يفتح رابط الدعوة في متصفحك.",
  "sfmp.community.none": "لا يوجد رابط دعوة في هذه النسخة.",
- "sfmp.community.notice": "StarFoxMP: انضم إلى المجتمع على Discord عبر الرابط {url}",
  "sfmp.conn.address": "العنوان",
  "sfmp.conn.compat": "التوافق",
  "sfmp.conn.compat_ok": "يمكن اللعب هنا بإصدار StarFoxMP {mine}",

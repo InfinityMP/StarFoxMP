@@ -31,7 +31,6 @@
  "sfmp.community.join": "Приєднуйтеся до Discord StarFoxMP",
  "sfmp.community.join_desc": "Шукайте гравців, просіть про допомогу і стежте за новими версіями. Запрошення відкриється у браузері.",
  "sfmp.community.none": "У цій збірці немає запрошення.",
- "sfmp.community.notice": "StarFoxMP: приєднуйтеся до спільноти в Discord, {url}",
  "sfmp.conn.address": "Адреса",
  "sfmp.conn.compat": "Сумісність",
  "sfmp.conn.compat_ok": "Зі StarFoxMP {mine} тут можна грати",

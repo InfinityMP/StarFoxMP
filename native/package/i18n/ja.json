@@ -31,7 +31,6 @@
  "sfmp.community.join": "StarFoxMPのDiscordに参加",
  "sfmp.community.join_desc": "プレイヤー探し、質問、リリース情報のチェックができます。招待リンクをブラウザで開きます。",
  "sfmp.community.none": "このビルドには招待リンクがありません。",
- "sfmp.community.notice": "StarFoxMP: Discordのコミュニティに参加しませんか？ {url}",
  "sfmp.conn.address": "アドレス",
  "sfmp.conn.compat": "互換性",
  "sfmp.conn.compat_ok": "StarFoxMP {mine} でプレイできます",

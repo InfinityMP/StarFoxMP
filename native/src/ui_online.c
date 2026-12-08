@@ -1010,6 +1010,7 @@ static void step_account(const SarUiBuilder *b, const OnlineSnapshot *s) {
 
 void ui_setup_build(const SarUiBuilder *b, void *user) {
     (void)user;
+    ui_discord_first_visit();
     OnlineSnapshot s;
     online_core_snapshot(&s);
     form_follow(b, &s.acct);
@@ -1054,6 +1055,7 @@ static int g_disconnect;       // the question before Disconnect
 void ui_connection_build(const SarUiBuilder *b, void *user) {
     (void)user;
     char host[200], base[256], name[SEATAPI_NAME_MAX + 1], line[512], words[160], lobby[300];
+    ui_discord_first_visit();
     OnlineSnapshot s;
     online_core_snapshot(&s);
     account_server_host(s.server, host, sizeof host);
