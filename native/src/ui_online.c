@@ -928,10 +928,11 @@ static const SfmpText kStep[] = {
 
 static void step_header(const SarUiBuilder *b, int step) {
     char n[8], of[80], line[240];
-    b->section(b, T(K("sfmp.nav.setup", "Get connected")));
+    // the step's name is the heading; the bar carries only "Step n of 4" (a long text at its right runs over the bar)
+    b->section(b, text_of(b, &kStep[step]));
     sfmp_trf(b, of, sizeof of, K("sfmp.setup.step", "Step {n} of 4"), "n", sfmp_num(n, sizeof n, step + 1), NULL);
     if (SAR_UI_HAS(b, SarUiBuilder, progress) && b->progress) {
-        b->progress(b, of, (float)(step + 1) / 4, text_of(b, &kStep[step]), SAR_UI_TONE_NORMAL);
+        b->progress(b, of, (float)(step + 1) / 4, "", SAR_UI_TONE_NORMAL);
     } else {
         snprintf(line, sizeof line, "%s: %s", of, text_of(b, &kStep[step]));
         b->text(b, SAR_UI_TONE_INFO, line);
