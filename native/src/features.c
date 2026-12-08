@@ -1,9 +1,10 @@
-// MKWMP's player-facing features. Each is driven by a setting in mod-settings/starfoxmp.ini and answers with a notice
-// and a line in starfoxmp.log; where SpaceAnimalsRecomp offers extension("ui", 1), ui.c shows the same on a page.
+// The player-facing features (adapted from MKWMP's). Each is driven by a setting in mod-settings/starfoxmp.ini and
+// answers with a notice and a line in starfoxmp.log; where SpaceAnimalsRecomp offers extension("ui", 1), ui.c shows
+// the same on a page.
 //
 //   debug = 1          debug mode: every traced call in the log (verbose), online or not
 //   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
-//   beholder = URL     the directory the browser reads (MKWMP's servers.c default otherwise)
+//   beholder = URL     the directory the browser reads (none otherwise: the mod core's online/servers.h)
 //   update = check     (default) look for a newer release at start and say so; install: install it when the game
 //                      closes; off: never look
 //   update_channel = alpha   release candidates too
@@ -12,10 +13,10 @@
 //   Discord: the invitation is shown once, at the first start (setting discord_shown).
 #include "sfmp.h"
 
-#include "common/online/bugreport.h"
-#include "common/online/core.h"
-#include "common/online/servers.h"
-#include "common/online/update.h"
+#include "online/bugreport.h"
+#include "online/core.h"
+#include "online/servers.h"
+#include "online/update.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -132,7 +133,10 @@ static void report_runtime(void) {
     static char dir[512], name[160];
     static const char *logs[2], *const old_logs[] = {"recomp_run_precedent.log", "preparation.log", NULL};
     static const char *const game_files[] = {"recomp.ini", NULL};
+    static const char *const default_logs[] = {"recomp_run.log", NULL};
     static BugReportRuntime rt;
+    rt = (BugReportRuntime){.logs = default_logs, .old_logs = old_logs, .game_files = game_files, .settings = "recomp.ini"};
+    bugreport_set_runtime(&rt);
     const char *p = g_api->cfg_get ? g_api->cfg_get("RECOMP_LOG_PATH") : NULL;
     if (!p || !*p || strlen(p) >= sizeof dir) return;
     snprintf(dir, sizeof dir, "%s", p);

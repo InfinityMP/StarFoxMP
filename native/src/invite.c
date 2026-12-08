@@ -9,9 +9,9 @@
 // GET /seat/v1/invites. online.c raises the event and pops from the queue kept here.
 
 #include "sfmp.h"
-#include "common/seatapi.h"
-#include "common/plat.h"
-#include "common/plat_http.h"
+#include "seatapi.h"
+#include "plat.h"
+#include "plat_http.h"
 
 #include <stdatomic.h>
 #include <stdio.h>

@@ -10,7 +10,7 @@ What it does:
   1. checks the key: the private file (--key, else SFMP_RELEASE_KEY, else ~/.starfoxmp/release-ed25519.key; never a
      file inside this repository) must be the private half of tools/release/release-key.pub, the key the updater is
      built with (tools/release/sign.py keygen makes both);
-  2. runs the tests (native/build_plugin.py --test);
+  2. runs the tests (native/build_plugin.py --test, and the mod core's: npln/mod-core/modcore.py --test);
   3. builds the mod for Windows and Linux and packages it (native/build_plugin.py --target all --package);
   4. writes native/build/release/<tag>/: starfoxmp-mod-<version>.zip, SHA256SUMS, SHA256SUMS.sig;
   5. has the updater it just built check that list (starfoxmp-updater --verify-sums): what players have installed
@@ -77,7 +77,10 @@ def main():
         sys.exit("release.py: the working tree has changes that are not committed (--allow-dirty builds anyway):\n" + dirty)
 
     build = [sys.executable, REPO / "native" / "build_plugin.py"] + (["--zig", args.zig] if args.zig else [])
-    if not args.skip_tests and run(build + ["--test"]).returncode:
+    core = [sys.executable, REPO / "npln" / "mod-core" / "modcore.py"] + (["--zig", args.zig] if args.zig else [])
+    if not core[1].exists():
+        sys.exit("release.py: npln/ is empty: git submodule update --init")
+    if not args.skip_tests and (run(build + ["--test"]).returncode or run(core + ["--test"]).returncode):
         sys.exit("release.py: the tests fail: no release")
     if run(build + ["--target", "all", "--package"]).returncode:
         sys.exit("release.py: the build failed")

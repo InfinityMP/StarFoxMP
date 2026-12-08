@@ -21,7 +21,7 @@ Then, in the terminal the game is started from:
 
 and in the game: F1, StarFoxMP, Updates, Check now, Install.
 
-As a module (native/tests/test_updater.py): serve() alone, over any folder of releases.
+As a module: serve() alone, over any folder of releases.
 """
 import argparse
 import http.server

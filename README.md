@@ -2,12 +2,15 @@
 
 **Star Fox online on your PC.** StarFoxMP is a mod for [SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp),
 the PC version built from your own copy of Star Fox for the handheld console (update 2.0.0). It takes the game's
-online modes to community StarFoxMP servers, as [MKWMP](https://github.com/InfinityMP/mkwmp) does for MKW.
+online modes to community StarFoxMP servers. This repository holds both halves, the mod and the server: what is Star
+Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow)
+(NPLN), which is the git submodule [`npln/`](npln).
 
 > [!WARNING]
 > **Early development.** Two games can meet in an online match on a local development server
 > (`tools/dev/loopback.ps1`), and the mod's page in SpaceAnimalsRecomp's menu has the server browser, debug mode,
-> bug report, updates and the community invitation. There is no public server or release yet.
+> bug report, updates and the community invitation. There is no public server yet; releases are on the
+> [Releases](https://github.com/InfinityMP/StarFoxMP/releases) page.
 
 > [!NOTE]
 > StarFoxMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it
@@ -16,10 +19,11 @@ online modes to community StarFoxMP servers, as [MKWMP](https://github.com/Infin
 
 ## How it works
 
-Star Fox runs the same online client as MKW (Nintendo's NPLN services over gRPC and TLS), with ICE (libjuice) for its
+Star Fox runs the online client several games share (Nintendo's NPLN services over gRPC and TLS), with ICE (libjuice) for its
 peer-to-peer traffic. The mod, loaded by SpaceAnimalsRecomp through its plugin API, sends the game's NPLN names to a
 StarFoxMP server, hands the game that server's certificate as the one it trusts, and answers the account checks.
-The server is MKWMP's (seats, gamertags, friends, lobby, TURN relay) with the services Star Fox uses on top.
+The server ([`rust/`](rust), on NPLN's server crates) is one program: seats, gamertags and friends over HTTP, the game's lobby (NPLN), and a
+TURN relay for players the peer-to-peer traffic cannot connect directly.
 
 ## Modes
 
@@ -32,27 +36,64 @@ The server is MKWMP's (seats, gamertags, friends, lobby, TURN relay) with the se
 Settings live in SpaceAnimalsRecomp's `mod-settings/starfoxmp.ini`. For development, `SFMP_MODE`, `SFMP_NET`,
 `SFMP_VERBOSE`, `SFMP_SERVER`, `SFMP_NAME`, `SFMP_TICKET` and `SFMP_CA` override them.
 
-## Build it
+## Get the sources
+
+```sh
+git clone --recurse-submodules https://github.com/InfinityMP/StarFoxMP.git
+git submodule update --init          # in a checkout made without --recurse-submodules, and after a pull that moves npln/
+```
+
+Both builds below read `npln/`: without it they stop.
+
+## Build the mod
 
 Needs [Zig](https://ziglang.org) 0.15 and Python 3.
 
 ```sh
-python native/build_plugin.py --test                       # the tests, against a fake runtime
+python native/build_plugin.py --test                       # the plugin's tests, against a fake runtime
+python npln/mod-core/modcore.py --test                     # the mod core's own tests (server list, updater, bug report)
 python native/build_plugin.py --target all --package       # -> native/build/starfoxmp-mod-<version>.zip
 python native/build_plugin.py --install "<SpaceAnimalsRecomp folder>"
 ```
+
+## Build and run the server
+
+Needs [Rust](https://rustup.rs) (stable). The binary is `rust/target/release/server` (`server.exe` on Windows).
+
+```sh
+cargo build --release --manifest-path rust/Cargo.toml -p starfoxmp-server
+cargo test --release --manifest-path rust/Cargo.toml          # Star Fox's rules on the engine
+cargo test --release --manifest-path npln/rust/Cargo.toml     # the engine's own tests
+rust/target/release/server host --public-ip <IPv4 players reach you at> --name "My server" --data <data folder>
+```
+
+`server host` runs everything in one process and creates its keys, certificate, config and registry in the data
+folder on the first start (`server host --help`; `STARFOXMP_PUBLIC_IP`, `STARFOXMP_NAME`, `STARFOXMP_CAPACITY`,
+`STARFOXMP_SEAT_BIND`, `STARFOXMP_TURN_PORT` and `STARFOXMP_DATA` set the same things). It listens on TCP 7000 (the
+seat API players add in the mod's server browser), TCP 8905 and 8906 (the game), and UDP 3478 (TURN), 8907 and
+10025. On a Linux host, `docker compose up -d --build` does the same from [`compose.yaml`](compose.yaml) and
+[`.env.example`](.env.example). A server is listed nowhere unless its `[announce] beholder_url` names a directory.
+
+For development, `tools/dev/loopback.ps1` builds the server and the mod and starts a server on 127.0.0.1 (seat
+7000, lobby 8905, TURN 3478; data in `scratch/dev-server`) with two game instances on it.
 
 ## Repository layout
 
 | Path | What's there |
 | --- | --- |
-| [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect), `tests/`, `build_plugin.py`, `hooks.txt` |
+| [`npln/`](npln) | the shared engine (a git submodule): the protocol's contracts, the server crates, the mod core |
+| [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect, the game's hooks, the UI), `tests/`, `build_plugin.py`, `hooks.txt`; it links `npln/mod-core` as StarFoxMP |
+| [`rust/`](rust) | the server, a Cargo workspace on `npln/rust`: `rules` (StarFoxMP's identity and Star Fox's rules: its tenant, 28-character user ids, the party lobby beside the matchmaking lobby, 8 players) and `server` (the program: `host`, `seat`, `lobby`, `beholder`, `admin`) |
+| [`config/`](config) | example server and directory configs |
+| [`deploy/docker`](deploy/docker), `compose.yaml`, `.env.example` | the server in a container |
 | [`tools/dev`](tools/dev) | the development loop: a local server and two game instances on it |
+| [`tools/host`](tools/host) | run the seat server from a checkout (macOS, Linux) |
 | [`tools/release`](tools/release) | release signing and packaging for the updater |
 
 ## Credits and license
 
 - Built on **SpaceAnimalsRecomp** by SerenityG4K (GPL-3.0), through its plugin API.
-- The design, the server and most of the online logic come from **MKWMP**.
+- The server engine and the mod core are **[NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow)**'s
+  (GPL-3.0-or-later), adapted from MKWMP. [`NOTICE.md`](NOTICE.md) says what was taken from where.
 
 StarFoxMP is free software under the **GNU General Public License, version 3 or later**.

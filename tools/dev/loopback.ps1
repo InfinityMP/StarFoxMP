@@ -2,7 +2,8 @@
 #
 #   tools/dev/loopback.ps1 [-Sar <SpaceAnimalsRecomp install>] [-Server <server.exe>] [-ServerOnly] [-Stop]
 #
-# 1. Starts MKWMP's `server host` (the StarFoxMP lobby until it has its own build) with its data in
+# 1. Builds the server from rust/ and npln/rust (cargo build --release -p starfoxmp-server; -Server <server.exe> runs that binary
+#    instead) and starts its two parts, seat (127.0.0.1:7000) and lobby (8905, TURN 3478), with their data in
 #    scratch/dev-server, tickets off (require_ticket = false: the mod's dev tokens sign in as local users 1 and 2).
 # 2. Builds the mod and installs it into <Sar>/mods/starfoxmp with the server's certificate as lobby-ca.pem.
 # 3. Starts instance 1 (Fox) and instance 2 (Falco), mode online, each with its own SFMP_PLAYER and
@@ -10,8 +11,8 @@
 # Logs: scratch/dev-server/server.log, <Sar>/mods/starfoxmp/starfoxmp.log, recomp_run.log of each instance.
 param(
     [string]$Sar = "$HOME/Downloads/GAMES/StarFox/SpaceAnimalsRecomp-1.2.0",
-    # the lobby with what Star Fox adds (MKWMP branch starfox-npln, worktree ../MKWMP-starfox), else MKWMP's own
-    [string]$Server = $(if (Test-Path "$HOME/Projects/MKWMP-starfox/rust/target/release/server.exe") { "$HOME/Projects/MKWMP-starfox/rust/target/release/server.exe" } else { "$HOME/Projects/mkwmp/rust/target/release/server.exe" }),
+    # a server binary to run as it is; without it the server is built from rust/ (into CARGO_TARGET_DIR, else rust/target)
+    [string]$Server,
     [string]$Exe,
     [switch]$NoServer,
     [switch]$ServerOnly,
@@ -34,7 +35,14 @@ if ($Stop) { Stop-DevServer; return }
 
 # ---- 1. the server
 if (-not $NoServer) {
-if (-not (Test-Path $Server)) { throw "no server binary at $Server (cargo build --release -p mkwmp in MKWMP's rust/)" }
+Stop-DevServer   # before the build: a running server.exe cannot be replaced
+if (-not $Server) {
+    if (-not (Test-Path "$repo/npln/rust/Cargo.toml")) { throw "npln/ is empty: git submodule update --init" }
+    cargo build --release --manifest-path "$repo/rust/Cargo.toml" -p starfoxmp-server | Out-Host
+    if ($LASTEXITCODE) { throw "the server did not build (cargo build --release -p starfoxmp-server in rust/)" }
+    $Server = "$(if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$repo/rust/target" })/release/server.exe"
+}
+if (-not (Test-Path $Server)) { throw "no server binary at $Server" }
 if (-not (Test-Path "$data/server.toml")) {
     & $Server host --public-ip 127.0.0.1 --name starfoxmp-dev --seat-bind 127.0.0.1:7000 --data $data --init-only | Out-Host
 }
@@ -42,7 +50,6 @@ if (-not (Test-Path "$data/server.toml")) {
 # tickets off, every listener on loopback only (a dev server is not for the LAN).
 (Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' |
     Set-Content "$data/dev.toml"
-Stop-DevServer
 # every connection and RPC in the logs (the dev loop is for finding out what a game asks); RUST_LOG set outside wins
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'debug,h2=info,hyper=info,hyper_util=info,rustls=info,tower=info,tokio_util=info' }
 $pids = @()

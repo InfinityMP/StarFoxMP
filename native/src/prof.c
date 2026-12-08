@@ -16,7 +16,7 @@
 //   - a call that comes back on another thread (a fiber the game moved) is not counted. nn::os::SwitchToFiber is not
 //     timed at all: it "returns" when the fiber is resumed.
 #include "sfmp.h"
-#include "common/plat.h"
+#include "plat.h"
 
 #include <stdarg.h>
 #include <stdatomic.h>

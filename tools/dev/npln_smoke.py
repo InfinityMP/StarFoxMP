@@ -17,8 +17,8 @@ from h2.config import H2Configuration
 from h2.connection import H2Connection
 
 TOKENS = [
-    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbCIsImlzcyI6Im1rd21wIn0.",
-    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbC0yIiwiaXNzIjoibWt3bXAifQ.",
+    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwiLCJpc3MiOiJzdGFyZm94bXAifQ.",
+    "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwtMiIsImlzcyI6InN0YXJmb3htcCJ9.",
 ]
 
 

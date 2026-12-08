@@ -2,7 +2,8 @@
 __pycache__/
 native/build/
 scratch/
-# symbol tables and notes derived from the game: kept out, as MKWMP's research/
+.env
+# symbol tables and notes derived from the game: kept out
 research/
 # design notes, studies and reverse-engineering tooling: private, kept on the developers' machines
 docs/

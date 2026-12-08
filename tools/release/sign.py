@@ -15,7 +15,7 @@ committed: native/build_plugin.py builds it into starfoxmp-updater, and that pro
 SHA256SUMS.sig is that key's signature of SHA256SUMS. Whoever has the private file can publish an update every
 installed mod takes: keep a copy off this PC, and nowhere else.
 
-SHA256SUMS is "# starfoxmp <version>", then "<sha256>  <name>" per asset (native/src/common/updater/upd_crypto.c,
+SHA256SUMS is "# starfoxmp <version>", then "<sha256>  <name>" per asset (npln/mod-core/src/updater/upd_crypto.c,
 upd_sums_verify). SHA256SUMS.sig is the signature over those bytes, base64url without padding.
 
 Ed25519 is written here from RFC 8032 (section 6, the reference: plain and slow), so signing needs no package. It

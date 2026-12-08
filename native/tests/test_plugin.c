@@ -5,7 +5,7 @@
 //   python native/build_plugin.py --test
 #include "../src/sfmp.h"
 #include "../src/sar_ui.h"
-#include "../src/common/plat.h"
+#include "plat.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -812,9 +812,9 @@ static void test_online_mode(void) {
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&nsa;
     id(&c);
-    CHECK(nsa == 0x7256a96c9cc75161ull);   // uuid5(URL, "mkwmp-user/fox")'s first 8 bytes: the display name, without a gamertag
+    CHECK(nsa == 0x55c70584abe756d4ull);   // uuid5(URL, "starfoxmp-user/fox")'s first 8 bytes: the display name, without a gamertag
     // with a gamertag (a seat server and pin_name) the id is the gamertag's, as the lobby derives it from the seat
-    // ticket's name (MKWMP rust/lobby tests/flow.rs has the same number); case does not count
+    // ticket's name (rust/rules/tests/flow.rs has the same number); case does not count
 #ifdef _WIN32
     _putenv("SFMP_SEAT=http://127.0.0.1:1");
     _putenv("SFMP_PIN_NAME=FoxMcCloud");
@@ -824,7 +824,7 @@ static void test_online_mode(void) {
 #endif
     c.x[0] = (uint64_t)(uintptr_t)&nsa;
     id(&c);
-    CHECK(nsa == 0x1c6b57d386a45003ull);   // user id 1c6b57d3-86a4-5003-b046-63cba931c3bd
+    CHECK(nsa == 0x3f1ae3c2e9b45da0ull);   // user id 3f1ae3c2-e9b4-5da0-af42-87455e0201c4
 #ifdef _WIN32
     _putenv("SFMP_PIN_NAME=FOXMCCLOUD");
 #else
@@ -832,7 +832,7 @@ static void test_online_mode(void) {
 #endif
     c.x[0] = (uint64_t)(uintptr_t)&nsa;
     id(&c);
-    CHECK(nsa == 0x1c6b57d386a45003ull);   // user id 1c6b57d3-86a4-5003-b046-63cba931c3bd
+    CHECK(nsa == 0x3f1ae3c2e9b45da0ull);   // user id 3f1ae3c2-e9b4-5da0-af42-87455e0201c4
 #ifdef _WIN32
     _putenv("SFMP_PIN_NAME=x");            // no gamertag: the display name again
 #else
@@ -840,7 +840,7 @@ static void test_online_mode(void) {
 #endif
     c.x[0] = (uint64_t)(uintptr_t)&nsa;
     id(&c);
-    CHECK(nsa == 0x7256a96c9cc75161ull);
+    CHECK(nsa == 0x55c70584abe756d4ull);
 #ifdef _WIN32
     _putenv("SFMP_SEAT=");
     _putenv("SFMP_PIN_NAME=");
@@ -856,7 +856,7 @@ static void test_online_mode(void) {
     c.x[1] = (uint64_t)(uintptr_t)tbuf;
     c.x[2] = sizeof tbuf;
     tok(&c);
-    static const char kTok1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbCIsImlzcyI6Im1rd21wIn0.";
+    static const char kTok1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwiLCJpc3MiOiJzdGFyZm94bXAifQ.";
     CHECK(tlen == strlen(kTok1) && !memcmp(tbuf, kTok1, tlen));
 
     // environment
@@ -904,7 +904,7 @@ static void test_online_slot2(void) {
     c.x[1] = (uint64_t)(uintptr_t)tbuf;
     c.x[2] = sizeof tbuf;
     tok(&c);
-    static const char kTok2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbC0yIiwiaXNzIjoibWt3bXAifQ.";
+    static const char kTok2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwtMiIsImlzcyI6InN0YXJmb3htcCJ9.";
     CHECK(tlen == strlen(kTok2) && !memcmp(tbuf, kTok2, tlen));
 }
 

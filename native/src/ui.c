@@ -5,7 +5,7 @@
 //   Online      the account's state, online play, the gamertag and its PIN, the server browser (the directory's list,
 //               or an address typed), friends by gamertag
 //   Debug mode  the setting debug: the whole trace in starfoxmp.log, at once
-//   Report a bug  the zip of logs (common/online/bugreport.c) and the issue page it goes with
+//   Report a bug  the zip of logs (the mod core's online/bugreport.c) and the issue page it goes with
 //   Updates     the version, the channel, a check, the updater
 //   Community   the Discord invitation
 //
@@ -16,11 +16,11 @@
 
 #include "sar_ui.h"
 
-#include "common/online/bugreport.h"
-#include "common/online/core.h"
-#include "common/online/servers.h"
-#include "common/online/update.h"
-#include "common/seatapi.h"
+#include "online/bugreport.h"
+#include "online/core.h"
+#include "online/servers.h"
+#include "online/update.h"
+#include "seatapi.h"
 
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -234,7 +234,7 @@ static void online_servers(const SarUiBuilder *b) {
     case SERVERS_TYPED_UNREACHABLE:
         textf(b, SAR_UI_TONE_WARN, "%s did not answer.", v->typed);
         break;
-    case SERVERS_TYPED_NOT_SFMP:
+    case SERVERS_TYPED_NOT_OURS:
         textf(b, SAR_UI_TONE_WARN, "%s is no StarFoxMP server.", v->typed);
         break;
     case SERVERS_TYPED_TOO_OLD:

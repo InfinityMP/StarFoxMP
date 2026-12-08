@@ -16,8 +16,8 @@
 // address), then keep the seat by polling as the server asks; leave at exit. A seat server that does not answer is
 // asked again, 5 s doubling to 120 s.
 #include "sfmp.h"
-#include "common/seatapi.h"
-#include "common/plat.h"
+#include "seatapi.h"
+#include "plat.h"
 
 #include <stdatomic.h>
 #include <stdio.h>

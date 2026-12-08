@@ -1,0 +1,51 @@
+# Your own StarFoxMP server: gamertags, friends, seats and the game lobby, in one
+# container (`server host`).
+#
+#   cp .env.example .env      # set STARFOXMP_PUBLIC_IP
+#   docker compose up -d --build
+#
+# Players then add http://<STARFOXMP_PUBLIC_IP>:7000 in the StarFoxMP mod (its server browser).
+# Needs a Linux host (host networking: the lobby must see players' real
+# addresses). On a Windows or macOS PC, build rust/ and run `server host`
+# instead (README.md).
+
+name: starfoxmp
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: deploy/docker/Dockerfile
+    image: starfoxmp-server:local
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - starfoxmp-data:/data
+    ulimits:
+      nofile: 65536
+    # From .env (or the shell): see .env.example.
+    environment:
+      STARFOXMP_PUBLIC_IP: ${STARFOXMP_PUBLIC_IP:?set STARFOXMP_PUBLIC_IP in .env}
+      STARFOXMP_NAME: ${STARFOXMP_NAME:-starfoxmp}
+      STARFOXMP_CAPACITY: ${STARFOXMP_CAPACITY:-50}
+      STARFOXMP_SEAT_BIND: ${STARFOXMP_SEAT_BIND:-0.0.0.0:7000}
+      STARFOXMP_TURN_PORT: ${STARFOXMP_TURN_PORT:-3478}
+
+  # Optional HTTPS for the seat API: `docker compose --profile https up -d`
+  # with STARFOXMP_DOMAIN set (its DNS pointing here, ports 80 and 443 open).
+  https:
+    image: caddy:2
+    profiles: ["https"]
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      STARFOXMP_DOMAIN: ${STARFOXMP_DOMAIN:-}
+    volumes:
+      - ./deploy/docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - server
+
+volumes:
+  starfoxmp-data:
+  caddy-data:

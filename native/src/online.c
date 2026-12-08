@@ -1,7 +1,7 @@
 // Online mode: the game's own NPLN client, sent to a StarFoxMP lobby instead of the console maker's servers.
 //
 // Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P),
-// so this is MKWMP's npln.c recipe. The sockets themselves are netsock.c's (the runtime has
+// so this is the recipe of MKWMP's npln.c. The sockets themselves are netsock.c's (the runtime has
 // no network); this file
 //   - answers the network service account: available, an id derived from the player's name, and the lobby ticket as
 //     the id token (the NPLN sign-in's credential, which the lobby verifies as MKWMP's does),
@@ -11,7 +11,7 @@
 //     studio's other names),
 //   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
 #include "sfmp.h"
-#include "common/plat.h"
+#include "plat.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -64,7 +64,7 @@ static int load_ca(const char *path) {
 
 // ---- the account -------------------------------------------------------------------------------------------------
 // The first 8 bytes of the player's lobby user id, top bit cleared, never 0. The lobby's user id is
-// uuid5(URL, "mkwmp-user/<lowercase name>") (MKWMP rust/lobby users.rs ticket_user_id), and the name is the gamertag
+// uuid5(URL, "starfoxmp-user/<lowercase name>") (npln/rust/lobby/src/users.rs ticket_user_id), and the name is the gamertag
 // when the account has one, else the display name. So an account id can be read from a user id alone, which the
 // party roster needs (party_frame below), and the lobby answers the same number for a peer
 // (UserService/QueryUserExternalIds, social.rs starfox_account_id).
@@ -95,10 +95,11 @@ static uint64_t account_id(void) {
     char tag[64];
     const char *name = seat_gamertag(tag, sizeof tag) ? tag : g_cfg.name[0] ? g_cfg.name : "player";
     static const uint8_t kUrlNamespace[16] = {0x6b, 0xa7, 0xb8, 0x11, 0x9d, 0xad, 0x11, 0xd1, 0x80, 0xb4, 0x00, 0xc0, 0x4f, 0xd4, 0x30, 0xc8};
-    uint8_t msg[16 + 11 + 128], digest[20];
+    static const char kPrefix[] = "starfoxmp-user/";
+    uint8_t msg[16 + sizeof kPrefix - 1 + 128], digest[20];
     size_t n = 0;
     memcpy(msg, kUrlNamespace, 16); n = 16;
-    memcpy(msg + n, "mkwmp-user/", 11); n += 11;
+    memcpy(msg + n, kPrefix, sizeof kPrefix - 1); n += sizeof kPrefix - 1;
     for (const char *p = name; *p && n < sizeof msg; p++) msg[n++] = (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p);
     sha1(msg, n, digest);
     digest[6] = (uint8_t)((digest[6] & 0x0f) | 0x50);   // the UUID's version 5, as in the id's text
@@ -122,10 +123,10 @@ static uint64_t account_of_user_id(const char *id) {
     v &= 0x7fffffffffffffffull;
     return v ? v : 1;
 }
-// Without a ticket (development against a local lobby with require_ticket off): MKWMP's two local tokens, which its
-// lobby signs in as local users 1 and 2 (rust/lobby/src/users.rs SECOND_LOCAL_TOKEN), one per instance.
-static const char kDevToken1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbCIsImlzcyI6Im1rd21wIn0.";
-static const char kDevToken2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJta3dtcC1sb2NhbC0yIiwiaXNzIjoibWt3bXAifQ.";
+// Without a ticket (development against a local lobby with require_ticket off): the two local tokens, which the
+// lobby signs in as local users 1 and 2 (npln/rust/lobby/src/users.rs second_local_token), one per instance.
+static const char kDevToken1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwiLCJpc3MiOiJzdGFyZm94bXAifQ.";
+static const char kDevToken2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwtMiIsImlzcyI6InN0YXJmb3htcCJ9.";
 static void dev_token(char *out, size_t cap) { snprintf(out, cap, "%s", g_cfg.slot == 2 ? kDevToken2 : kDevToken1); }
 
 static void ov_ok(SarCpu *c) { ret_x(c, 0); }
