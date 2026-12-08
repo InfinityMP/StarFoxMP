@@ -9,7 +9,8 @@ param(
     [int]$Settle = 45,
     [string]$PinName = "",
     [switch]$NoBuild,
-    [switch]$Manual   # start the game and leave the menus to the person at the keyboard (no autopilot, no report)
+    [switch]$Manual,  # start the game and leave the menus to the person at the keyboard (no autopilot, no report)
+    [switch]$Fresh    # a player who never went online: no dev account, server or consent, and an empty save dir
 )
 $repo = Resolve-Path "$PSScriptRoot/../.."
 $data = "$repo/scratch/dev-server"
@@ -39,7 +40,16 @@ if ($Instance -gt 1) {
     $env:RECOMP_SAVE_DIR = "$env:APPDATA\SpaceAnimalsRecomp\instance-$Instance\save"
     New-Item -ItemType Directory -Force $env:RECOMP_SAVE_DIR | Out-Null
 } else { Remove-Item Env:RECOMP_SAVE_DIR -ErrorAction SilentlyContinue }
-$lobbyMark = (Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
+if ($Fresh) {
+    # everything the setup asks for comes from the menus: no account, server, consent or online mode from the environment
+    foreach ($v in 'SFMP_SEAT', 'SFMP_PIN_NAME', 'SFMP_CONSENT18', 'SFMP_SERVER', 'SFMP_MODE', 'SFMP_NAME', 'SFMP_PLAYER') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+    $env:SFMP_AUTOPILOT = '0'; $Manual = $true
+    $env:RECOMP_SAVE_DIR = "$env:APPDATA\SpaceAnimalsRecomp\instance-fresh-$Instance\save"
+    Remove-Item -Recurse -Force (Split-Path $env:RECOMP_SAVE_DIR) -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force $env:RECOMP_SAVE_DIR | Out-Null
+    if ($args2[0] -ne '--instance') { $args2 = @('--instance', "$Instance") + $args2 }
+}
+$lobbyMark =(Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
 $p = Start-Process "$bin\$Exe" -ArgumentList $args2 -WorkingDirectory $bin -PassThru
 $p.Id | Set-Content $pidFile
 if ($Manual) { Write-Host "instance $Instance started (pid $($p.Id)); the menus are yours"; return }
