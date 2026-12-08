@@ -24,6 +24,7 @@ What is in this repository:
 | Component | Where | License |
 | --- | --- | --- |
 | Rust crates (tokio, axum, reqwest, rustls, ed25519-dalek, serde and others) | the server | MIT and/or Apache-2.0 (each crate's own license; `rust/Cargo.lock` lists them) |
+| stb_image 2.34 by Sean Barrett | the mod (`native/src/stb_image.h`) | public domain or MIT, at your choice (the license at the end of the file) |
 
 ## SpaceAnimalsRecomp
 
