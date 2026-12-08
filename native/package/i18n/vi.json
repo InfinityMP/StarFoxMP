@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Chưa kiểm tra lần nào.",
  "sfmp.update.stable": "Ổn định",
  "sfmp.update.started": "Trình cập nhật đang chạy: {version} sẽ được cài sau khi trò chơi đóng.",
+ "sfmp.welcome.heading": "StarFoxMP trên Discord",
+ "sfmp.welcome.invited": "Bạn có một lời mời",
  "sfmp.welcome.join": "Tham gia Discord",
+ "sfmp.welcome.later": "Để sau",
  "sfmp.welcome.text": "Người chơi, trợ giúp và tin tức đều có trên Discord của StarFoxMP. Lời mời luôn nằm trong TRỰC TUYẾN > Cộng đồng.",
  "sfmp.welcome.title": "Chào mừng đến với StarFoxMP"
 }

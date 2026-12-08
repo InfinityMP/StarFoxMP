@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "まだ確認していません。",
  "sfmp.update.stable": "安定版",
  "sfmp.update.started": "アップデーターを実行中です。ゲームの終了後に {version} がインストールされます。",
+ "sfmp.welcome.heading": "StarFoxMPのDiscord",
+ "sfmp.welcome.invited": "招待が届いています",
  "sfmp.welcome.join": "Discordに参加",
+ "sfmp.welcome.later": "あとで",
  "sfmp.welcome.text": "プレイヤー探し、サポート、最新情報はStarFoxMPのDiscordで。招待リンクは「オンライン > コミュニティ」にいつでもあります。",
  "sfmp.welcome.title": "StarFoxMPへようこそ"
 }

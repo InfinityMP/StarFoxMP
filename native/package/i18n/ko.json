@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "아직 확인하지 않았습니다.",
  "sfmp.update.stable": "안정 버전",
  "sfmp.update.started": "업데이트 프로그램이 실행 중입니다. 게임이 종료되면 {version} 버전이 설치됩니다.",
+ "sfmp.welcome.heading": "StarFoxMP Discord",
+ "sfmp.welcome.invited": "초대가 도착했습니다",
  "sfmp.welcome.join": "Discord 참가",
+ "sfmp.welcome.later": "나중에",
  "sfmp.welcome.text": "플레이어 찾기, 도움말, 새 소식은 StarFoxMP Discord에서 확인하세요. 초대 링크는 온라인 > 커뮤니티에 계속 있습니다.",
  "sfmp.welcome.title": "StarFoxMP에 오신 것을 환영합니다"
 }

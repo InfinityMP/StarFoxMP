@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Belum pernah dicek.",
  "sfmp.update.stable": "Stabil",
  "sfmp.update.started": "Program pembaruan berjalan: {version} akan dipasang setelah game ditutup.",
+ "sfmp.welcome.heading": "StarFoxMP di Discord",
+ "sfmp.welcome.invited": "Kamu diundang",
  "sfmp.welcome.join": "Gabung ke Discord",
+ "sfmp.welcome.later": "Nanti saja",
  "sfmp.welcome.text": "Pemain, bantuan, dan kabar terbaru ada di Discord StarFoxMP. Undangannya selalu ada di ONLINE > Komunitas.",
  "sfmp.welcome.title": "Selamat datang di StarFoxMP"
 }

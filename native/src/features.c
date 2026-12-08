@@ -12,7 +12,7 @@
 //   update_channel = alpha   release candidates too
 //   bug_report = 1     at the next close, save the bug report zip (logs, settings, no secrets) and log the issue link;
 //                      the setting is cleared once done
-//   Discord: the invitation is shown once, at the first start (setting discord_shown).
+//   Discord: the welcome is shown once, the first time the ONLINE tab is opened (ui_welcome.c, setting discord_shown).
 #include "sfmp.h"
 
 #include "online/account.h"

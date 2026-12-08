@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Henüz denetlenmedi.",
  "sfmp.update.stable": "Kararlı",
  "sfmp.update.started": "Güncelleyici çalışıyor: {version} oyun kapanınca yüklenir.",
+ "sfmp.welcome.heading": "StarFoxMP Discord'da",
+ "sfmp.welcome.invited": "Davetlisin",
  "sfmp.welcome.join": "Discord'a katıl",
+ "sfmp.welcome.later": "Şimdi değil",
  "sfmp.welcome.text": "Oyuncular, yardım ve haberler StarFoxMP Discord'unda. Davet ÇEVRİMİÇİ > Topluluk bölümünde durur.",
  "sfmp.welcome.title": "StarFoxMP'ye hoş geldin"
 }

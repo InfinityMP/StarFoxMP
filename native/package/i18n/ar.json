@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "لم يتم التحقق بعد.",
  "sfmp.update.stable": "مستقرة",
  "sfmp.update.started": "برنامج التحديث يعمل: سيثبت {version} بعد إغلاق اللعبة.",
+ "sfmp.welcome.heading": "StarFoxMP على Discord",
+ "sfmp.welcome.invited": "لديك دعوة",
  "sfmp.welcome.join": "انضم إلى Discord",
+ "sfmp.welcome.later": "ليس الآن",
  "sfmp.welcome.text": "تجد اللاعبين والمساعدة والأخبار في مجتمع StarFoxMP على Discord. رابط الدعوة يبقى في أونلاين > المجتمع.",
  "sfmp.welcome.title": "مرحبا بك في StarFoxMP"
 }

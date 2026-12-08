@@ -15,6 +15,15 @@ int ui_open_url(const char *url);        // an address in the player's browser
 int ui_toast_holds(const SarUiApi *ui, int again);
 void ui_invalidate(void);                // what a page shows changed: built again; any thread
 void ui_nav_sync(void);                  // the sidebar follows the setup's state and the friends' requests; any thread
+void ui_nav_icons(void);                 // the sidebar's entries again, with the icons there are now; any thread
+
+// ---- ui_welcome.c: the Discord welcome (a two-column popup, or a question on a runtime without popups)
+int ui_welcome_register(const SarUiApi *ui);   // the popup's page; 1 registered (this runtime has popups)
+void ui_welcome_closed(void);                  // the runtime closed the mod's UI
+void ui_welcome_pictures(void);                // asks the worker for the logo (once); any thread
+uint32_t ui_welcome_logo(void);                // the logo's texture, 0 while there is none
+// The part (u0, v0, u1, v1) of a picture pw x ph that covers a box w x h without bending it.
+void ui_welcome_cover(float w, float h, float pw, float ph, float uv[4]);
 
 // ---- ui_online.c
 // Where the setup stands: the first step that is not settled, DONE once the player is connected (a server, a gamertag

@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Nog niet gezocht.",
  "sfmp.update.stable": "Stabiel",
  "sfmp.update.started": "De updater draait: {version} wordt geïnstalleerd zodra het spel is gesloten.",
+ "sfmp.welcome.heading": "StarFoxMP op Discord",
+ "sfmp.welcome.invited": "Je bent uitgenodigd",
  "sfmp.welcome.join": "Word lid van de Discord",
+ "sfmp.welcome.later": "Niet nu",
  "sfmp.welcome.text": "Spelers, hulp en nieuws vind je op de Discord van StarFoxMP. De uitnodiging blijft staan onder ONLINE > Community.",
  "sfmp.welcome.title": "Welkom bij StarFoxMP"
 }

@@ -4,7 +4,7 @@
     python native/build_plugin.py [--target windows|linux|all] [--package] [--install GAMEDIR] [--debug] [--dev-key PUB]
     python native/build_plugin.py --test
 
-Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.so, i18n/<lang>.json, and the mod's updater:
+Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.so, i18n/<lang>.json, assets/, and the mod's updater:
 starfoxmp-updater.exe, or starfoxmp-updater with starfoxmp-updater.sh on Linux) and, with --package,
 native/build/starfoxmp-mod-<version>.zip, which extracts into SpaceAnimalsRecomp's mods folder and is the asset the
 updater downloads. --install copies the mod folder into <GAMEDIR>/mods/. --test builds and runs the plugin's tests
@@ -47,7 +47,7 @@ RUNTIME_NAME = "SpaceAnimalsRecomp"
 PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo="InfinityMP/starfoxmp", env="SFMP",
                                   runtime=RUNTIME_NAME)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
-           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "ui_friends.c", "i18n.c", "core_host.c"]
+           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "ui_friends.c", "ui_welcome.c", "stbi.c", "i18n.c", "core_host.c"]
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 INCLUDE = ["-I", str(modcore.SRC)]
@@ -129,6 +129,7 @@ def build(zig, target, debug):
 
 # ---- the catalogs (sar_ui.h, "Languages") --------------------------------------------------------------------------
 I18N = HERE / "package" / "i18n"
+ASSETS = HERE / "package" / "assets"   # the pictures: mods/starfoxmp/assets/
 # every menu language of the runtime: a catalog of another name is never read
 LANGUAGES = ["en", "ja", "fr", "de", "it", "es", "nl", "pt", "pt-BR", "ru", "zh-Hans", "zh-Hant", "ko", "es-419", "ca", "gl",
              "eu", "pl", "tr", "uk", "th", "vi", "id", "ar", "hi"]
@@ -302,6 +303,11 @@ def stage():
     for lang in catalogs:
         shutil.copy2(I18N / f"{lang}.json", mod / "i18n" / f"{lang}.json")
     print("catalogs", len(catalogs), "languages:", " ".join(catalogs))
+    pictures = sorted(p for p in ASSETS.glob("*") if p.suffix in (".jpg", ".png"))   # the welcome's (ui_welcome.c)
+    (mod / "assets").mkdir(exist_ok=True)
+    for p in pictures:
+        shutil.copy2(p, mod / "assets" / p.name)
+    print("assets", " ".join(p.name for p in pictures) or "none")
     return mod
 
 

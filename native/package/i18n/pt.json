@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Ainda não foi feita nenhuma procura.",
  "sfmp.update.stable": "Estável",
  "sfmp.update.started": "O atualizador está em execução: a versão {version} é instalada quando o jogo fechar.",
+ "sfmp.welcome.heading": "StarFoxMP no Discord",
+ "sfmp.welcome.invited": "Tens um convite",
  "sfmp.welcome.join": "Entrar no Discord",
+ "sfmp.welcome.later": "Agora não",
  "sfmp.welcome.text": "Jogadores, ajuda e novidades estão no Discord do StarFoxMP. O convite fica em ONLINE > Comunidade.",
  "sfmp.welcome.title": "Boas-vindas ao StarFoxMP"
 }

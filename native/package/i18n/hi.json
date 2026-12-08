@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "अभी जाँचा नहीं गया.",
  "sfmp.update.stable": "स्टेबल",
  "sfmp.update.started": "अपडेटर चल रहा है: गेम बंद होने के बाद {version} इंस्टॉल हो जाएगा.",
+ "sfmp.welcome.heading": "Discord पर StarFoxMP",
+ "sfmp.welcome.invited": "आपको इनवाइट मिला है",
  "sfmp.welcome.join": "Discord से जुड़ें",
+ "sfmp.welcome.later": "अभी नहीं",
  "sfmp.welcome.text": "खिलाड़ी, मदद और ख़बरें StarFoxMP के Discord पर मिलती हैं. इनवाइट लिंक ऑनलाइन > कम्युनिटी में हमेशा मिलेगा.",
  "sfmp.welcome.title": "StarFoxMP में आपका स्वागत है"
 }

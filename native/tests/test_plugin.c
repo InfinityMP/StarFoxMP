@@ -15,6 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 static int failures, checks;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -1297,8 +1302,8 @@ static void test_crypto(void) {
 // the texts and plays the player (one press, one typed text or one choice per build) --------------------------------
 static SarUiApi g_ui_fake;
 static int g_ui_on;
-static struct { char id[64]; SarUiBuildFn build; void *user; uint32_t flags; int32_t badge; } g_nav[16];
-static struct { char id[64]; SarUiBuildFn build; void *user; uint32_t layout, present; char start[32]; } g_pages[12];
+static struct { char id[64]; SarUiBuildFn build; void *user; uint32_t flags; int32_t badge; uint32_t icon; } g_nav[16];
+static struct { char id[64]; SarUiBuildFn build; void *user; uint32_t layout, present, icon; char start[32]; } g_pages[12];
 static int g_nnav, g_npages, g_ntabs, g_nhome, g_nasked, g_invalidated;
 static char g_page_id[64], g_tab_page[64], g_tab_title[64], g_tab_key[64], g_ask_id[64], g_opened_url[2048], g_clip[1100];
 static struct { int seen; uint32_t button, flags; int32_t badge; char page[64]; } g_shortcut;   // the home SHORTCUT item
@@ -1308,7 +1313,8 @@ static char g_said[4096];      // the titles of the toasts sent
 static char g_doc[4096];       // the document the mod gave the runtime
 static void (*g_ask_cb)(void *, const char *, int32_t);
 static void (*g_ui_close)(void *);
-static struct { int sections, texts, busy, toggles, choices, text_rows, actions, buttons, cards, lists, items, progress, docs; } g_built;
+static struct { int sections, texts, busy, toggles, choices, text_rows, actions, buttons, cards, lists, items, progress, docs,
+                    columns, headings, images, card_icons; } g_built;
 static char g_text[16384];
 static const char *g_press, *g_type_id, *g_type_text, *g_choose_id;
 static int g_choose;
@@ -1329,6 +1335,7 @@ static int fu_page(void *ctx, const SarUiPage *p) {
     snprintf(g_pages[at].id, sizeof g_pages[0].id, "%s", p->id);
     snprintf(g_pages[at].start, sizeof g_pages[0].start, "%s", p->start_entry ? p->start_entry : "");
     g_pages[at].build = p->build, g_pages[at].user = p->user, g_pages[at].layout = p->layout, g_pages[at].present = p->present;
+    __atomic_store_n(&g_pages[at].icon, p->icon.kind == SAR_UI_ICON_TEXTURE ? p->icon.texture : 0, __ATOMIC_SEQ_CST);
     return 1;
 }
 static int g_nav_keys;   // the entries whose label has a key of the mod's catalogs
@@ -1345,6 +1352,7 @@ static int fu_nav_item(void *ctx, const SarUiNavItem *n) {
     }
     snprintf(g_nav[at].id, sizeof g_nav[0].id, "%s", n->id);
     g_nav[at].build = n->build, g_nav[at].user = n->user, g_nav[at].flags = n->flags, g_nav[at].badge = n->badge;
+    __atomic_store_n(&g_nav[at].icon, n->icon.kind == SAR_UI_ICON_TEXTURE ? n->icon.texture : 0, __ATOMIC_SEQ_CST);
     return 1;
 }
 static int fu_tab(void *ctx, const SarUiTab *t) {
@@ -1370,6 +1378,36 @@ static void fu_invalidate(void *ctx) { (void)ctx; g_invalidated++; }
 static void fu_on_close(void *ctx, void (*cb)(void *), void *user) { (void)ctx; (void)user; g_ui_close = cb; }
 static int fu_open_url(void *ctx, const char *url) { (void)ctx; snprintf(g_opened_url, sizeof g_opened_url, "%s", url); return 1; }
 static int fu_clipboard_set(void *ctx, const char *text) { (void)ctx; snprintf(g_clip, sizeof g_clip, "%s", text); return 1; }
+// A runtime with popups (SarUiApi.popup): the page shown as one ("": the mod closed its popup), and how often each.
+static int g_popup_ok, g_npopups, g_popup_closes;
+static char g_popup_page[64];
+static int fu_popup(void *ctx, const char *page) {
+    (void)ctx;
+    if (!page) { g_popup_closes++; g_popup_page[0] = 0; return 1; }
+    if (!g_popup_ok) return 0;   // refused, as from the runtime's classic menu
+    g_npopups++;
+    snprintf(g_popup_page, sizeof g_popup_page, "%s", page);
+    return 1;
+}
+// Textures: the handle is 1 + the index of its size here (they come from the worker and from a build).
+static PlatLock g_tex_lock = PLAT_LOCK_INIT;
+static struct { int w, h; } g_tex[16];
+static int g_ntex;
+static uint32_t fu_texture_create(void *ctx, int w, int h, const uint8_t *rgba, int row_bytes, int flags) {
+    (void)ctx; (void)flags;
+    if (w < 1 || h < 1 || !rgba || row_bytes != w * 4) return 0;
+    plat_lock(&g_tex_lock);
+    uint32_t tex = 0;
+    if (g_ntex < 16) g_tex[g_ntex].w = w, g_tex[g_ntex].h = h, tex = (uint32_t)++g_ntex;
+    plat_unlock(&g_tex_lock);
+    return tex;
+}
+static int tex_side(uint32_t tex, int height) {
+    plat_lock(&g_tex_lock);
+    int v = tex >= 1 && tex <= (uint32_t)g_ntex ? (height ? g_tex[tex - 1].h : g_tex[tex - 1].w) : 0;
+    plat_unlock(&g_tex_lock);
+    return v;
+}
 static int fu_open(void *ctx, const char *page) {
     (void)ctx;
     g_opens++;
@@ -1525,8 +1563,9 @@ static int fb_button(const SarUiBuilder *b, const char *id, const char *label, u
     return pressed(id);
 }
 static int fb_card(const SarUiBuilder *b, const char *id, const char *title, const char *text, const SarUiIcon *icon, uint32_t tone) {
-    (void)b; (void)icon; (void)tone;
+    (void)b; (void)tone;
     g_built.cards++;
+    g_built.card_icons += icon && icon->kind == SAR_UI_ICON_TEXTURE && icon->texture;
     keep(title); keep(text);
     return pressed(id);
 }
@@ -1558,6 +1597,33 @@ static void fb_progress(const SarUiBuilder *b, const char *label, float fraction
     keep(label); keep(text);
 }
 static void fb_document(const SarUiBuilder *b, const char *doc_id) { (void)b; (void)doc_id; g_built.docs++; keep(g_doc); }
+static void fb_spacer(const SarUiBuilder *b, float height) { (void)b; (void)height; }
+static uint32_t g_image;   // the texture of the build's last image
+static void fb_image(const SarUiBuilder *b, uint32_t texture, float w, float h) { (void)b; (void)w; (void)h; g_built.images++; g_image = texture; }
+static void fb_heading(const SarUiBuilder *b, const char *t) { (void)b; g_built.headings++; keep(t); }
+// Columns: what each was given, and what the background of one drew into a box 660 x 420.
+static int g_columns;   // the builder is a runtime's with columns
+static SarUiColumn g_column[4];
+static struct { int cmds; uint32_t texture[2]; float uv[4], card[4]; } g_drawn;
+static void ft_triangles(const SarUiCanvas *c, const SarDrawList *lists, int n) {
+    (void)c;
+    if (n != 1 || lists->n_cmd > 2 || lists->n_vtx != lists->n_cmd * 4 || lists->n_idx != lists->n_cmd * 6) return;
+    g_drawn.cmds = (int)lists->n_cmd;
+    for (uint32_t i = 0; i < lists->n_cmd; i++) g_drawn.texture[i] = lists->cmd[i].texture;
+    const SarDrawVert *v = lists->vtx;
+    g_drawn.uv[0] = v[0].u, g_drawn.uv[1] = v[0].v, g_drawn.uv[2] = v[2].u, g_drawn.uv[3] = v[2].v;
+    if (lists->n_cmd == 2) g_drawn.card[0] = v[4].x, g_drawn.card[1] = v[4].y, g_drawn.card[2] = v[6].x, g_drawn.card[3] = v[6].y;
+}
+static void fb_column(const SarUiBuilder *b, const SarUiColumn *c) {
+    (void)b;
+    if (g_built.columns < 4) g_column[g_built.columns] = *c;
+    g_built.columns++;
+    if (c->background) {
+        SarUiCanvas cv = {.size = sizeof cv, .width = 660, .height = 420, .scale = 1, .dt = 0.016f, .triangles = ft_triangles};
+        c->background(&cv, c->user);
+    }
+}
+static void fb_columns_end(const SarUiBuilder *b) { (void)b; }
 
 static void builder(SarUiBuilder *b, int opened) {
     memset(b, 0, sizeof *b);
@@ -1567,6 +1633,10 @@ static void builder(SarUiBuilder *b, int opened) {
     b->row_action = fb_row_action; b->button = fb_button; b->card = fb_card;
     b->list_begin = fb_list_begin; b->list_item = fb_list_item; b->list_item2 = fb_list_item2; b->list_end = fb_list_end;
     b->ask = fb_ask; b->progress = fb_progress; b->document = fb_document;
+    b->spacer = fb_spacer; b->image = fb_image;
+    if (g_columns) b->column = fb_column, b->columns_end = fb_columns_end, b->heading = fb_heading;
+    g_image = 0;
+    memset(&g_drawn, 0, sizeof g_drawn);
     if (g_catalogs) b->tr = fb_tr, b->trf = fb_trf;
     memset(&g_built, 0, sizeof g_built);
     g_text[0] = g_asked[0] = 0;
@@ -1634,6 +1704,10 @@ static void ui_reset(void) {
     plat_unlock(&g_said_lock);
     memset(&g_shortcut, 0, sizeof g_shortcut);
     g_ask_cb = NULL; g_ui_close = NULL;
+    g_popup_ok = g_npopups = g_popup_closes = g_columns = 0; g_popup_page[0] = 0;
+    plat_lock(&g_tex_lock);
+    g_ntex = 0;
+    plat_unlock(&g_tex_lock);
     g_holds = 0; g_ui_fake.open_entry = NULL; g_open_entry[0] = 0; g_toast_hold = g_toast_dismiss = 0; g_toast_hold_cb = g_toast_gone_cb = NULL; g_toast_user = NULL;
     set("mode", "trace");
 }
@@ -1849,6 +1923,195 @@ static void test_ui(void) {
     CHECK(npln_tr("update.feed_bad", kFailed) == kFailed);
     if (g_ui_close) g_ui_close(NULL);
     CHECK(sfmp_tr(NULL, "sfmp.setup.provider_about", kFailed) == kFailed);   // the UI closed: the English text again
+}
+
+// ui_welcome.c: on a runtime with popups the Discord welcome is a two-column popup, shown once, the first time the
+// ONLINE tab is opened; Not now closes it, Join opens the invitation and closes it. Its pictures are files of the
+// mod's folder (package: native/package/assets), and it is whole without them. A popup refused is the question.
+static void welcome_init(void) {
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("mode", "trace");
+    g_ui_fake.popup = fu_popup; g_popup_ok = 1; g_columns = 1;
+}
+static void welcome_end(void) {
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+}
+static int about(float a, float b) { return a - b < 0.001f && b - a < 0.001f; }
+// The package's picture into the mod's folder (take: 0 removes it there); 1 done.
+static int welcome_asset(const char *package, const char *name, int take) {
+    static uint8_t bytes[4 << 20];
+    char from[1200], to[700];
+    snprintf(to, sizeof to, "%s/assets", g_mod_dir);
+#ifdef _WIN32
+    _mkdir(to);
+#else
+    mkdir(to, 0755);
+#endif
+    snprintf(to, sizeof to, "%s/assets/%s", g_mod_dir, name);
+    if (!take) return remove(to) == 0;
+    snprintf(from, sizeof from, "%s/%s", package, name);
+    long n = plat_read_file(from, bytes, sizeof bytes);
+    FILE *f = n > 0 ? fopen(to, "wb") : NULL;
+    if (!f) return 0;
+    int ok = fwrite(bytes, 1, (size_t)n, f) == (size_t)n;
+    return fclose(f) == 0 && ok;
+}
+static uint32_t nav_icon(const char *id) {
+    for (int i = 0; i < g_nnav; i++)
+        if (!strcmp(g_nav[i].id, id)) return __atomic_load_n(&g_nav[i].icon, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static uint32_t page_icon(const char *id) {
+    for (int i = 0; i < g_npages; i++)
+        if (!strcmp(g_pages[i].id, id)) return __atomic_load_n(&g_pages[i].icon, __ATOMIC_SEQ_CST);
+    return 0;
+}
+
+static void test_welcome(void) {
+    char package[1024] = "";
+    float uv[4];
+    // a picture is cut to its box, never bent: the middle of a wide one, the middle band of a tall one
+    ui_welcome_cover(660, 420, 1280, 720, uv);
+    CHECK(about(uv[0], (1 - (660.0f / 420) / (1280.0f / 720)) / 2) && about(uv[2], 1 - uv[0]) && uv[1] == 0 && uv[3] == 1);
+    ui_welcome_cover(600, 400, 500, 1000, uv);
+    CHECK(uv[0] == 0 && uv[2] == 1 && about(uv[1], 1.0f / 3) && about(uv[3], 2.0f / 3));
+    if (g_hooks_path) {   // native/hooks.txt: the package is beside it
+        snprintf(package, sizeof package, "%s", g_hooks_path);
+        char *s = strrchr(package, '/'), *w = strrchr(package, '\\'), *cut = s > w ? s : w;
+        snprintf(cut ? cut + 1 : package, 32, "package/assets");
+    }
+    int pictured = package[0] && welcome_asset(package, "community-bg.jpg", 1) && welcome_asset(package, "community-logo.png", 1);
+    CHECK(pictured);
+
+    // a runtime with popups, columns and textures: the popup's page beside the others; nothing at the start
+    welcome_init();
+    g_ui_fake.texture_create = fu_texture_create;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 7 && g_nnav == 9);
+    {
+        int popup = 0;
+        for (int i = 0; i < g_npages; i++) popup += !strcmp(g_pages[i].id, "welcome") && g_pages[i].present == SAR_UI_PRESENT_POPUP;
+        CHECK(popup == 1);
+    }
+    CHECK(step_until(UI_STEP_PROVIDER));
+    CHECK(g_npopups == 0 && g_nasked == 0 && !setting_is("discord_shown", "1") && strstr(g_notice, "Discord") == NULL);
+    ui_build("updates", 1);     // another entry of the tab is not its start entry
+    ui_build("community", 1);
+    CHECK(g_npopups == 0 && !setting_is("discord_shown", "1"));
+    // the first build of the tab's start entry shows it, once
+    ui_build("setup", 1);
+    CHECK(g_npopups == 1 && !strcmp(g_popup_page, "welcome") && g_nasked == 0 && setting_is("discord_shown", "1"));
+    ui_build("setup", 0);
+    ui_build("setup", 1);
+    CHECK(g_npopups == 1 && g_nasked == 0);
+    // two columns: the card on the art at the left, the message and Not now at the right
+    page_build("welcome", 1);
+    CHECK(g_built.columns == 2 && g_built.headings == 1 && g_built.sections == 1 && g_built.buttons == 2);
+    CHECK(about(g_column[0].weight, 1.1f) && g_column[0].align == SAR_UI_ALIGN_CENTER && about(g_column[0].inset, 40) &&
+          g_column[0].flags == SAR_UI_COLUMN_DARK && g_column[0].background != NULL && g_column[0].size == sizeof(SarUiColumn));
+    CHECK(about(g_column[1].weight, 1) && g_column[1].align == SAR_UI_ALIGN_START && !g_column[1].background && !g_column[1].flags);
+    CHECK(strstr(g_text, "You're invited\nStarFoxMP\nJoin the Discord\n") != NULL && strstr(g_text, "StarFoxMP on Discord\n") != NULL);
+    CHECK(strstr(g_text, "ONLINE > Community.\nNot now\ndiscord.gg/CE4yubxBR4\n") != NULL && strstr(g_text, "https://") == NULL);
+    // the pictures come from the worker: the logo on the card, the art under it, cut to the column's box, and the
+    // dark card over the art, 22 units inside the box
+    if (pictured) {
+        for (int i = 0; i < 400 && !(g_built.images == 1 && g_drawn.cmds == 2 && tex_side(g_drawn.texture[0], 0) > 2); i++) {
+            usleep(50000);
+            page_build("welcome", 0);
+        }
+        int w = tex_side(g_drawn.texture[0], 0), h = tex_side(g_drawn.texture[0], 1);
+        CHECK(g_built.images == 1 && g_image && tex_side(g_image, 0) > 2 && g_image != g_drawn.texture[0]);
+        CHECK(g_drawn.cmds == 2 && w > 2 && h > 2 && tex_side(g_drawn.texture[1], 0) == 2);
+        if (w > 2 && h > 2) {
+            ui_welcome_cover(660, 420, (float)w, (float)h, uv);
+            CHECK(about(g_drawn.uv[0], uv[0]) && about(g_drawn.uv[1], uv[1]) && about(g_drawn.uv[2], uv[2]) && about(g_drawn.uv[3], uv[3]));
+        }
+        CHECK(about(g_drawn.card[0], 22) && about(g_drawn.card[1], 22) && about(g_drawn.card[2], 660 - 22) && about(g_drawn.card[3], 420 - 22));
+        // the logo is also the popup's icon, Community's in the sidebar and its card's
+        for (int i = 0; i < 400 && !(nav_icon("community") && page_icon("welcome")); i++) usleep(50000);
+        CHECK(nav_icon("community") == g_image && page_icon("welcome") == g_image && nav_icon("updates") == 0);
+        ui_build("community", 1);
+        CHECK(g_built.cards == 1 && g_built.card_icons == 1);
+    }
+    // Not now closes the popup and opens nothing; Join opens the invitation and closes the popup
+    g_press = "welcome.later";
+    page_build("welcome", 0);
+    CHECK(g_popup_closes == 1 && g_popup_page[0] == 0 && g_opened_url[0] == 0);
+    g_press = "welcome.join";
+    page_build("welcome", 0);
+    CHECK(g_popup_closes == 2 && !strcmp(g_opened_url, "https://discord.gg/CE4yubxBR4"));
+    welcome_end();
+    // the next start: shown already, nothing comes
+    ui_reset();
+    set("update", "off");
+    set("mode", "trace");
+    g_ui_fake.popup = fu_popup; g_popup_ok = 1; g_columns = 1;
+    CHECK(setting_is("discord_shown", "1") && sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    ui_build("setup", 1);
+    CHECK(g_npopups == 0 && g_nasked == 0);
+    welcome_end();
+
+    // without the pictures' files: the same popup on a plain dark ground, no logo
+    welcome_asset(package, "community-bg.jpg", 0);
+    welcome_asset(package, "community-logo.png", 0);
+    welcome_init();
+    g_ui_fake.texture_create = fu_texture_create;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(step_until(UI_STEP_PROVIDER));
+    ui_build("setup", 1);
+    CHECK(g_npopups == 1);
+    for (int i = 0; i < 3; i++) {
+        page_build("welcome", i == 0);
+        usleep(100000);
+    }
+    CHECK(g_built.columns == 2 && g_built.images == 0 && g_built.buttons == 2 && g_column[0].flags == SAR_UI_COLUMN_DARK);
+    CHECK(g_drawn.cmds == 2 && g_drawn.texture[0] == g_drawn.texture[1] && tex_side(g_drawn.texture[0], 0) == 2);
+    CHECK(nav_icon("community") == 0 && page_icon("welcome") == 0);
+    welcome_end();
+    // a runtime that makes no textures: nothing is drawn under the column, which keeps the player's theme
+    welcome_init();
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    ui_build("setup", 1);
+    page_build("welcome", 1);
+    CHECK(g_npopups == 1 && g_built.columns == 2 && !g_column[0].background && !g_column[0].flags && g_built.buttons == 2);
+    welcome_end();
+    // a builder without columns: one under another, the same two buttons
+    welcome_init();
+    g_columns = 0;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    ui_build("connection", 1);   // the other start entry of the tab
+    CHECK(g_npopups == 1);
+    page_build("welcome", 1);
+    CHECK(g_built.columns == 0 && g_built.buttons == 2 && strstr(g_text, "Not now\ndiscord.gg/CE4yubxBR4\n") != NULL);
+    g_press = "welcome.later";
+    page_build("welcome", 0);
+    CHECK(g_popup_closes == 1 && g_opened_url[0] == 0);
+    welcome_end();
+
+    // the runtime refuses the popup (its classic menu shows no mod's page): the question, as a runtime from before
+    // popups asks it (test_ui), and once
+    welcome_init();
+    g_popup_ok = 0;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nasked == 0);
+    ui_build("setup", 1);
+    CHECK(g_npopups == 0 && g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
+    ui_build("setup", 1);
+    CHECK(g_nasked == 1);
+    if (g_ask_cb) {
+        g_ask_cb(NULL, "discord", 0);
+        CHECK(strstr(g_opened_url, "discord.gg/CE4yubxBR4") != NULL);
+    }
+    welcome_end();
+    // a runtime with neither a popup nor a question: nothing is shown, and nothing is recorded as shown
+    welcome_init();
+    g_ui_fake.popup = NULL; g_ui_fake.ask = NULL;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 6);
+    ui_build("setup", 1);
+    CHECK(g_npopups == 0 && g_nasked == 0 && !setting_is("discord_shown", "1"));
+    welcome_end();
 }
 
 #include "test_invite.h"
@@ -2376,6 +2639,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     test_other_game_version();
     test_features();
     test_ui();
+    test_welcome();
     test_ui_online(seat_url[0] ? seat_url : NULL);
     test_seat();
     test_invite_parse();

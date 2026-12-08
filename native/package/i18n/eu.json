@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Oraindik ez da eguneratzerik bilatu.",
  "sfmp.update.stable": "Egonkorra",
  "sfmp.update.started": "Eguneratzailea martxan dago: {version} jokoa itxi ondoren instalatuko da.",
+ "sfmp.welcome.heading": "StarFoxMP Discord-en",
+ "sfmp.welcome.invited": "Gonbidapen bat duzu",
  "sfmp.welcome.join": "Batu Discord-era",
+ "sfmp.welcome.later": "Orain ez",
  "sfmp.welcome.text": "Jokalariak, laguntza eta berriak StarFoxMPren Discord-en daude. Gonbidapena LINEAN > Komunitatea atalean geratzen da.",
  "sfmp.welcome.title": "Ongi etorri StarFoxMPra"
 }

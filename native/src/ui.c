@@ -13,6 +13,7 @@
 //     Updates        the version, the channel, a check, the updater
 //     Report a bug   the zip of logs (the mod core's online/bugreport.c) and the issue page it goes with
 //     Community      the Discord invitation
+// and, once, the Discord welcome over the tab (ui_welcome.c).
 //     Debug mode     the setting debug: the whole trace in starfoxmp.log, at once
 //
 // The friends drawer opens with the shortcut (Y) FRIENDS, which the game's menu and the start screen show in their
@@ -278,42 +279,17 @@ static void community_build(const SarUiBuilder *b, void *user) {
         b->text(b, SAR_UI_TONE_DIM, T(K("sfmp.community.none", "No invitation in this build.")));
         return;
     }
+    const uint32_t logo = ui_welcome_logo();   // (0 until the worker decoded it, or without the file)
+    const SarUiIcon icon = {.kind = SAR_UI_ICON_TEXTURE, .texture = logo};
     if (b->card(b, "community.discord", T(K("sfmp.community.join", "Join StarFoxMP's Discord")),
                 T(K("sfmp.community.join_desc", "Find players, ask for help and follow the releases. Opens the invitation in your "
                                                 "browser.")),
-                NULL, SAR_UI_TONE_INFO))
+                logo ? &icon : NULL, SAR_UI_TONE_INFO))
         open_link(invite);
     b->text(b, SAR_UI_TONE_DIM, invite);
     if (b->row_action(b, "community.copy", T(K("sfmp.community.copy", "Copy the invitation")), NULL,
                       T(K("sfmp.community.copy_desc", "Puts the address on the clipboard."))))
         copy_text(invite);
-}
-
-// ---- the first start's question -------------------------------------------------------------------------------------
-static void discord_answer(void *user, const char *id, int32_t answer) {
-    (void)user, (void)id;
-    if (answer == 0) open_link(features_discord());
-}
-
-// A question is worded when it is sent: in the menu language of that moment.
-int ui_discord_ask(const char *url) {
-    const char *const answers[] = {sfmp_tr(NULL, K("sfmp.welcome.join", "Join the Discord"))};
-    const SarUiApi *ui = g_ui;
-    if (!ui || !url || !url[0] || !SAR_UI_HAS(ui, SarUiApi, ask) || !ui->ask) return 0;
-    SarUiAsk q = {.size = sizeof q, .style = SAR_UI_BUTTON_PRIMARY, .id = "discord",
-                  .title = sfmp_tr(NULL, K("sfmp.welcome.title", "Welcome to StarFoxMP")),
-                  .text = sfmp_tr(NULL, K("sfmp.welcome.text", "Players, help and news are on StarFoxMP's Discord. The invitation stays "
-                                                               "under ONLINE > Community.")),
-                  .answers = answers, .n_answers = 1, .answer = discord_answer};
-    return ui->ask(ui->ctx, &q);
-}
-
-// The welcome comes once, the first time the player opens the ONLINE tab: not at the game's start, not with every
-// overlay. Called from the tab's start entries (Get connected, Connection).
-void ui_discord_first_visit(void) {
-    const char *url = features_discord();
-    if (!url || !url[0] || is("discord_shown", "1")) return;
-    if (ui_discord_ask(url)) put("discord_shown", "1");
 }
 
 // ---- registration ---------------------------------------------------------------------------------------------------
@@ -349,6 +325,7 @@ static int page_put(const SarUiApi *ui, int done) {
 static int nav_put(const SarUiApi *ui, int done, int requests) {
     static const SfmpText friends = {K("sfmp.home.friends", "FRIENDS")};
     int n = 0, y = 0;
+    const uint32_t logo = ui_welcome_logo();   // Community's icon, once it is decoded
     if (ui->home_item) {   // (Y) FRIENDS: the hint bar of the start screen and of the game's menu, the requests as its badge
         SarUiHomeItem item = {.size = sizeof item, .kind = SAR_UI_HOME_SHORTCUT, .id = "starfoxmp.friends", .title = friends.en,
                               .badge = requests, .order = 1, .flags = done ? 0 : SAR_UI_HIDDEN, .tone = SAR_UI_TONE_INFO,
@@ -359,7 +336,9 @@ static int nav_put(const SarUiApi *ui, int done, int requests) {
         const struct Entry *x = &kEntries[i];
         int shown = x->show == SHOW_ALWAYS || (x->show == SHOW_CONNECTED) == done;
         if (y && !strcmp(x->id, "friends")) shown = 0;   // the entry is the way in only where the runtime has no shortcuts
+        int pictured = logo && !strcmp(x->id, "community");
         SarUiNavItem e = {.size = sizeof e, .flags = shown ? 0 : SAR_UI_HIDDEN, .page = PAGE, .id = x->id, .label = x->label.en,
+                          .icon = {.kind = pictured ? SAR_UI_ICON_TEXTURE : SAR_UI_ICON_NONE, .texture = pictured ? logo : 0},
                           .badge = !strcmp(x->id, "friends") ? requests : 0, .order = (int32_t)i, .build = x->build,
                           .label_key = x->label.key};
         n += ui->nav_item(ui->ctx, &e) != 0;
@@ -372,9 +351,20 @@ void ui_invalidate(void) {
     if (ui) ui->invalidate(ui->ctx);
 }
 
+// The sidebar's entries again as they stand, with the icons there are now (the logo was decoded). Any thread.
+void ui_nav_icons(void) {
+    const SarUiApi *ui = g_ui;
+    if (!ui) return;
+    plat_lock(&g_nav_lock);
+    if (g_nav_done >= 0) nav_put(ui, g_nav_done, g_nav_requests);
+    plat_unlock(&g_nav_lock);
+    ui->invalidate(ui->ctx);
+}
+
 void ui_nav_sync(void) {
     const SarUiApi *ui = g_ui;
     if (!ui) return;
+    ui_welcome_pictures();   // (the worker runs by now: the logo is asked for once)
     int step = ui_online_step();
     if (step == UI_STEP_UNKNOWN) return;   // the settings are not read yet: as it was
     int done = step == UI_STEP_DONE, requests = done ? ui_friends_requests() : 0;
@@ -393,6 +383,7 @@ static void on_close(void *user) {
     (void)user;
     g_ui = NULL;   // the registrations are gone; a job that ends later tells nobody
     invite_ui_closed();
+    ui_welcome_closed();
     i18n_closed();
 }
 
@@ -417,7 +408,7 @@ int ui_start(void) {
         sfmp_log("ui: the runtime refused StarFoxMP's page");
         return 0;
     }
-    int pages = ui_online_register(ui) + ui_friends_register(ui);
+    int pages = ui_online_register(ui) + ui_friends_register(ui) + ui_welcome_register(ui);
     plat_lock(&g_nav_lock);
     int n = nav_put(ui, done, 0);
     g_nav_done = done, g_nav_requests = 0;

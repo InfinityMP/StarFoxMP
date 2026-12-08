@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "ยังไม่เคยตรวจสอบ",
  "sfmp.update.stable": "เสถียร",
  "sfmp.update.started": "ตัวอัปเดตกำลังทำงาน จะติดตั้ง {version} เมื่อปิดเกมแล้ว",
+ "sfmp.welcome.heading": "StarFoxMP บน Discord",
+ "sfmp.welcome.invited": "คุณได้รับคำเชิญ",
  "sfmp.welcome.join": "เข้าร่วม Discord",
+ "sfmp.welcome.later": "ไว้ทีหลัง",
  "sfmp.welcome.text": "ผู้เล่น ความช่วยเหลือ และข่าวสารอยู่บน Discord ของ StarFoxMP ลิงก์เชิญอยู่ที่ ออนไลน์ > ชุมชน เสมอ",
  "sfmp.welcome.title": "ยินดีต้อนรับสู่ StarFoxMP"
 }

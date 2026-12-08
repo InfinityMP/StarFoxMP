@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "Encara no s'han cercat actualitzacions.",
  "sfmp.update.stable": "Estable",
  "sfmp.update.started": "L'actualitzador està en marxa: {version} s'instal·larà quan el joc s'hagi tancat.",
+ "sfmp.welcome.heading": "StarFoxMP a Discord",
+ "sfmp.welcome.invited": "Tens una invitació",
  "sfmp.welcome.join": "Uneix-te al Discord",
+ "sfmp.welcome.later": "Ara no",
  "sfmp.welcome.text": "Al Discord de StarFoxMP hi trobaràs jugadors, ajuda i novetats. La invitació continua disponible a EN LÍNIA > Comunitat.",
  "sfmp.welcome.title": "Et donem la benvinguda a StarFoxMP"
 }

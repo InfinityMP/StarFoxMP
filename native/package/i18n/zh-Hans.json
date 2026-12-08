@@ -334,7 +334,10 @@
  "sfmp.update.not_checked": "尚未检查。",
  "sfmp.update.stable": "稳定版",
  "sfmp.update.started": "更新程序正在运行：游戏关闭后会安装 {version}。",
+ "sfmp.welcome.heading": "StarFoxMP 的 Discord",
+ "sfmp.welcome.invited": "邀请你加入",
  "sfmp.welcome.join": "加入 Discord",
+ "sfmp.welcome.later": "以后再说",
  "sfmp.welcome.text": "找玩家、求助和最新消息都在 StarFoxMP 的 Discord 上。邀请链接一直保留在“联机 > 社区”中。",
  "sfmp.welcome.title": "欢迎使用 StarFoxMP"
 }
