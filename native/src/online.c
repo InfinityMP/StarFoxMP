@@ -85,6 +85,25 @@ static void ov_nsa_get_id(SarCpu *c) {
     if (o) *o = account_id();
     ret_x(c, 0);
 }
+// The player's own nn::friends::Profile (GetProfileList's output at sign-in): the friend service does not fill it, so
+// the game's Profile::IsValid / GetAccountId on it answer the account. The game takes its own user (type 8, the
+// account id) from it, which the ONLINE LOBBY menu's net.is_lobby_owner needs; other profiles go to the original.
+static atomic_ullong g_own_profile;
+static void ov_get_profile_list(SarCpu *c) {
+    uint64_t profiles = arg_x(c, 1);
+    if (profiles) atomic_store(&g_own_profile, profiles);
+    ret_x(c, 0);
+}
+static void ov_profile_is_valid(SarCpu *c) {
+    uint64_t self = arg_x(c, 0);
+    if (self && self == atomic_load(&g_own_profile)) { ret_x(c, 1); return; }
+    ret_x(c, g_api->call_original(c));
+}
+static void ov_profile_account_id(SarCpu *c) {
+    uint64_t self = arg_x(c, 0);
+    if (self && self == atomic_load(&g_own_profile)) { ret_x(c, account_id()); return; }
+    ret_x(c, g_api->call_original(c));
+}
 static void ov_nsa_load_token(SarCpu *c) {
     uint64_t *out_len = arg_p(c, 0);
     char *buf = arg_p(c, 1);
@@ -719,7 +738,9 @@ static const Reg kRegs[] = {
     {"_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error_result},
     {"_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", ov_show_error_code},
     {"_ZN2nn4pctl25TryBeginFreeCommunicationEb", ov_ok},
-    {"_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileEPKNS_7account23NetworkServiceAccountIdEi", ov_ok},
+    {"_ZN2nn7friends14GetProfileListEPNS0_12AsyncContextEPNS0_7ProfileEPKNS_7account23NetworkServiceAccountIdEi", ov_get_profile_list},
+    {"_ZNK2nn7friends7Profile7IsValidEv", ov_profile_is_valid},
+    {"_ZNK2nn7friends7Profile12GetAccountIdEv", ov_profile_account_id},
     {"_ZN2nn7friends12AsyncContext14GetSystemEventEPNS_2os11SystemEventE", ov_nsa_async_event},
     {"_ZNK2nn7friends12AsyncContext9GetResultEv", ov_ok},
     {"_ZN2nn7friends29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb",
