@@ -485,6 +485,49 @@ static int printable_str(const char *s, size_t max) {
         if ((unsigned char)s[i] < 0x20 && s[i] != '\n' && s[i] != '\t') return 0;
     return 1;
 }
+// The arguments follow the format on the stack ([sp+0x18], 8 bytes each). Floats travel in vector registers: "?".
+static void format_game_log(char *out, size_t n, const char *fmt, uint64_t args) {
+    size_t o = 0;
+    int ai = 0;
+    for (const char *p = fmt; *p && o + 1 < n;) {
+        if (*p != '%') { out[o++] = *p++; continue; }
+        if (p[1] == '%') { out[o++] = '%'; p += 2; continue; }
+        char spec[24];
+        size_t s = 0;
+        spec[s++] = *p++;
+        while (*p && strchr("-+ #0123456789.", *p) && s < 12) spec[s++] = *p++;
+        int wide = 0;
+        while (*p && strchr("hlzjtL", *p)) { if (*p != 'h') wide = 1; p++; }   // without l/z/j/t: 32 bits
+        char conv = *p ? *p++ : 'd';
+        uint64_t v = 0;
+        if (!strchr("fFeEgGaA", conv)) {
+            if (ai < 16) memcpy(&v, (const void *)(uintptr_t)(args + 8ull * ai), 8);
+            ai++;
+            if (!wide && conv != 'p' && conv != 's') v = (conv == 'd' || conv == 'i') ? (uint64_t)(int64_t)(int32_t)v : (uint32_t)v;
+        }
+        char tmp[420];
+        spec[s] = 0;
+        switch (conv) {
+        case 'd': case 'i': strcat(spec, "lld"); snprintf(tmp, sizeof tmp, spec, (long long)v); break;
+        case 'u': case 'x': case 'X': case 'o': {
+            size_t k = strlen(spec);
+            spec[k] = 'l'; spec[k + 1] = 'l'; spec[k + 2] = conv; spec[k + 3] = 0;
+            snprintf(tmp, sizeof tmp, spec, (unsigned long long)v);
+            break;
+        }
+        case 'c': snprintf(tmp, sizeof tmp, "%c", (int)(v & 0x7f) >= 0x20 ? (int)(v & 0x7f) : '?'); break;
+        case 'p': snprintf(tmp, sizeof tmp, "%#llx", (unsigned long long)v); break;
+        case 's': {
+            const char *str = (v >= 0x7000000000ull && v < 0x8000000000ull) ? (const char *)(uintptr_t)v : NULL;
+            snprintf(tmp, sizeof tmp, "%.400s", str && printable_str(str, 400) ? str : "?");
+            break;
+        }
+        default: snprintf(tmp, sizeof tmp, "?"); break;
+        }
+        for (const char *t = tmp; *t && o + 1 < n; t++) out[o++] = *t;
+    }
+    out[o] = 0;
+}
 static void ov_game_log(SarCpu *c) {
     uint64_t level = arg_x(c, 0);
     const char *chan = arg_p(c, 1), *file = arg_p(c, 2), *line = arg_p(c, 3);
@@ -492,18 +535,22 @@ static void ov_game_log(SarCpu *c) {
     if (c->sp) memcpy(&fmt_p, (const void *)(uintptr_t)(c->sp + 0x10), 8);
     const char *fmt = fmt_p ? (const char *)(uintptr_t)fmt_p : NULL;
     static atomic_int raw;
-    if (atomic_fetch_add(&raw, 1) < 40)
+    if (atomic_fetch_add(&raw, 1) < 3)
         sfmp_log("game log raw: x0=%#llx x1=\"%.40s\" x2=\"%.60s\" x3=\"%.12s\" x4=%#llx x5=%#llx [sp+10]=\"%.120s\"",
                  (unsigned long long)level, printable_str(chan, 40) ? chan : "?", printable_str(file, 60) ? file : "?",
                  printable_str(line, 12) ? line : "?", (unsigned long long)c->x[4], (unsigned long long)c->x[5],
                  printable_str(fmt, 120) ? fmt : "?");
     if (printable_str(chan, 64)) {
-        static const char *const kChans[] = {"online", "vonline", "netgameflow", "taskqueue", "npln", "lobby", "net"};
+        static const char *const kChans[] = {"online", "netgameflow", "taskqueue", "npln", "lobby", "net", "frontend", "ui", "menu", "party"};
         for (size_t i = 0; i < sizeof kChans / sizeof kChans[0]; i++)
             if (strstr(chan, kChans[i])) {
-                sfmp_log("game[%llu] %.40s %.80s(%.12s): %.300s", (unsigned long long)level, chan,
-                         printable_str(file, 200) ? file : "?", printable_str(line, 12) ? line : "?",
-                         printable_str(fmt, 400) ? fmt : "?");
+                char text[900];
+                if (printable_str(fmt, 400)) format_game_log(text, sizeof text, fmt, c->sp + 0x18);
+                else snprintf(text, sizeof text, "?");
+                const char *base = printable_str(file, 200) ? file : "?";
+                for (const char *q = base; *q; q++) if (*q == '\\' || *q == '/') base = q + 1;
+                sfmp_log("game[%llu] %.40s %.60s:%.12s: %s", (unsigned long long)level, chan, base,
+                         printable_str(line, 12) ? line : "?", text);
                 break;
             }
     }
@@ -538,11 +585,22 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
     if (frame % 60) return;
     uint64_t p = atomic_load(&g_platform);
     if (!p) return;
-    char line[700];
+    char line[1000];
     int o = snprintf(line, sizeof line,
                      "state: platform signed_in %u signing_out %u price %u shop %u ab12c %u tasks %d lobby0 %#llx",
                      rd32(p + 0x28), rd32(p + 0x2c), rd32(p + 0x30), rd8(p + 0xab488), rd8(p + 0xab12c),
                      (int)rd32(p + 0x181c8), (unsigned long long)rd64(p + 0x19628));
+    {   // the menu's net.is_lobby_owner: my seq in the lobby (lobby0+0xa8) == the leader's (platform+0x1971c, from col/host)
+        uint64_t lobby0 = rd64(p + 0x19628);
+        o += snprintf(line + o, sizeof line - o, "; owner: leader %d (%d, %u) mine %d self %u/%#llx members %u",
+                      (int)rd32(p + 0x1971c), (int)rd32(p + 0x19720), rd8(p + 0x19724),
+                      guest_ok(lobby0) ? (int)rd32(lobby0 + 0xa8) : -99, rd32(p + 0x18318),
+                      (unsigned long long)rd64(p + 0x18320), rd32(p + 0x198c8));
+        uint32_t n = rd32(p + 0x198c8);
+        for (uint32_t i = 0; i < n && i < 8 && o < (int)sizeof line - 60; i++)
+            o += snprintf(line + o, sizeof line - o, " [%#llx seq %d]", (unsigned long long)rd64(p + 0x198d0 + 0x60ull * i + 0x30),
+                          (int)rd32(p + 0x198d0 + 0x60ull * i + 0x5c));
+    }
     uint64_t on = rd64(p + 0x10);
     if (guest_ok(on)) {
         o += snprintf(line + o, sizeof line - o, "; online pending %u primary %u", rd8(on + 0x60), rd32(on + 0x154));
@@ -571,7 +629,7 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
         }
         o += snprintf(line + o, sizeof line - o, ")");
     }
-    static char last[700];
+    static char last[1000];
     if (strcmp(line, last)) { snprintf(last, sizeof last, "%s", line); sfmp_log("%s", line); }
 }
 
