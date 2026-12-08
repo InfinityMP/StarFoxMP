@@ -5,3 +5,11 @@
 # Version 0.1 needs none: every override is an nn:: SDK name, and main reaches the SDK through the PLT, which the
 # dispatch always sees. Game functions (the error post, the frame tick, vonline) will be listed here when the mod
 # hooks them, with the address in docs/RE-STARFOX-2.0.0.md.
+
+# The game's vlog writer (FUN_710f7bf280, game 2.0.0): its "note:" lines below level 3 never reach the lm log; debug
+# mode writes the online channels to the mod's log (online.c ov_game_log).
+main 0xb7bf280
+
+# The game's cvar read (FUN_710f6ac800, game 2.0.0): the mod answers net.use_netgameflow true, without which the game
+# never builds the netgameflow object that creates the online party lobby (online.c ov_cvar_get).
+main 0xb6ac800

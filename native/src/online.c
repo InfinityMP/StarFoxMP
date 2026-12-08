@@ -575,6 +575,23 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
     if (strcmp(line, last)) { snprintf(last, sizeof last, "%s", line); sfmp_log("%s", line); }
 }
 
+// The game's cvar read (game 2.0.0: FUN_710f6ac800(store, name, hash, type, 0, out*), a build-time hook): the party
+// lobby is made by the "work-in-progress vnetgameflow", which the game builds only when the bool cvar
+// net.use_netgameflow is true at its online init. It defaults to false; Nintendo's servers presumably turn it on
+// through the sign-in's "cvars" app config, which comes too late for that init. The mod answers it true.
+#define CVAR_GET_ADDR 0x710f6ac800ull
+static void ov_cvar_get(SarCpu *c) {
+    const char *name = arg_p(c, 1);
+    uint64_t out = arg_x(c, 5);
+    uint64_t r = g_api->call_original(c);
+    if (name && out && printable_str(name, 40) && !strcmp(name, "net.use_netgameflow")) {
+        static int said;
+        if (!said++) sfmp_log("online: net.use_netgameflow answered true (the game's online lobby flow)");
+        *(uint8_t *)(uintptr_t)out = 1;
+    }
+    ret_x(c, r);
+}
+
 void online_hook_game_log(void) {
     if (!g_api->override_address) return;
     int ok = g_api->override_address(GAME_LOG_ADDR, ov_game_log);
@@ -712,6 +729,12 @@ int online_install(void) {
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
     g_api->on_game_loaded(resolve_events, NULL);
+    if (g_api->override_address) {
+        int ok = g_api->override_address(CVAR_GET_ADDR, ov_cvar_get);
+        int hooked = g_api->is_hooked ? g_api->is_hooked(CVAR_GET_ADDR) : -1;
+        sfmp_log("online: the game's cvar read %s%s", ok ? "overridden" : "not overridden",
+                 hooked == 0 ? " (but not a build-time hook in this build: rebuild with the mod's hooks.txt)" : "");
+    }
     if (g_cfg.verbose) {
         online_hook_game_log();
         if (g_api->on_guest_frame) g_api->on_guest_frame(state_frame, NULL);
