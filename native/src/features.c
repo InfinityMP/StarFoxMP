@@ -195,6 +195,9 @@ void features_exit(void) {
     if (!is("update", "off") && is("update", "install")) {
         UpdateView v;
         update_view(&v);
+        // the player is closing the game: nothing to quit, and the updater must not start it again. Without a quit
+        // update.c (Windows) installs at once, with no window and no restart: the next start loads the new files.
+        update_set_quit(NULL);
         if (v.state == UPDATE_AVAILABLE && v.can_install) sfmp_log("update: installing %s: %s", v.latest,
                                                                      update_install() ? "the updater runs" : "failed");
     }

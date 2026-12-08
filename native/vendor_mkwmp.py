@@ -20,7 +20,11 @@ write (a changed, missing or extra file).
 
 Every #include "..." of a vendored file must be vendored too or removed by a hook: the run stops otherwise. Not
 vendored: the UI (ui/*, ingame/*, Dear ImGui), the PS5 and mbedTLS platform files (plat_*_ps5.c, plat_tls_mbedtls.c),
-the updater program (updater/updater.c, mkwmp-updater.sh: mkw-recomp's install layout).
+the updater's shell script (mkwmp-updater.sh: mkw-recomp's install layout; Linux gets the program too).
+
+The updater program (updater/updater.c) is vendored with the largest hook, patch_updater_c: StarFoxMP's release key
+from the build, SpaceAnimalsRecomp's layout (no runtime of a fixed name, no runtime.pin), the release host of
+SFMP_UPDATE_API. native/build_plugin.py builds it into the mod's folder as starfoxmp-updater(.exe).
 """
 import argparse
 import pathlib
@@ -48,7 +52,7 @@ SOURCES = [
     "online/bugreport.h", "online/bugreport.c", "online/nx_json.h", "online/nx_json.c",
     "seatapi.h", "seatapi.c",
     "updater/upd_crypto.h", "updater/upd_crypto.c", "updater/upd_semver.h", "updater/upd_semver.c",
-    "updater/upd_zip.h", "updater/upd_zip.c", "updater/upd_tables.h",
+    "updater/upd_zip.h", "updater/upd_zip.c", "updater/upd_tables.h", "updater/updater.c",
 ]
 TESTS = ["test_zipw.c", "test_bugreport.c", "test_servers.c", "test_update.c", "fake_beholder.py"]
 
@@ -63,9 +67,8 @@ SKIPPED = [
     ("tests/test_servers.c (its test_pages)",
      "Options > Servers is ui/page_servers.c over tests/fake_ui.c: UI code is not vendored"),
     ("tests/test_updater.py",
-     "it runs the updater program (updater/updater.c, mkwmp-updater.sh) on mkw-recomp's install layout (mkw.exe, "
-     "mkwgame.*, a pinned mkw-recomp): the program is not vendored; its parts are (upd_zip by test_zipw and "
-     "test_bugreport, upd_semver by test_update)"),
+     "it runs MKWMP's updater on mkw-recomp's install layout (mkw.exe, mkwgame.*, a pinned mkw-recomp, the shell "
+     "script); StarFoxMP's tests/test_updater.py runs the vendored program on SpaceAnimalsRecomp's layout instead"),
 ]
 
 # ---- the product-identity table: (pattern, replacement, regex?), applied in this order
@@ -306,8 +309,333 @@ def patch_seatapi_h(t):
                           '#define SEATAPI_DEFAULT_SERVER ""\n', "seatapi.h")
 
 
+def patch_servers_h(t):
+    # MKWMP's directory lists MKWMP's servers: StarFoxMP has no default one.
+    return anchor_replace(t, '#define SERVERS_DEFAULT_BEHOLDER "https://beholder.anarqz.dev"\n',
+                          '#define SERVERS_DEFAULT_BEHOLDER ""   // none: StarFoxMP never defaults to MKWMP\'s services; '
+                          'the player (or the release) sets `beholder`\n', "servers.h")
+
+
+UPDATER_HEAD = r"""// StarFoxMP (native/vendor_mkwmp.py, patch_updater_c): MKWMP's updater program, built as starfoxmp-updater(.exe) for
+// Windows AND Linux (MKWMP ships a shell script on Linux; here starfoxmp-updater.sh only starts the program). What
+// MKWMP's text below says holds, except:
+//   - the key: StarFoxMP's release key comes from the build (UPDATER_RELEASE_KEY, from tools/release/release-key.pub);
+//     MKWMP's key signs nothing here, and a build without the file accepts no release;
+//   - the game: SpaceAnimalsRecomp's folder is the one whose mods/ holds the mod; its runtime has no fixed name
+//     (recomp/build/full/recomp_main*.exe), so "the game runs" is any program in a folder below the game's, mods/
+//     apart, and --restart starts the program --wait-pid named again, with its command line;
+//   - no step 3: no runtime.pin, the runtime is never replaced (--keep-runtime is taken and means nothing);
+//   - the release host: with SFMP_UPDATE_API set (the variable online/update.c reads the list from) the files come
+//     from <api>/repos/InfinityMP/starfoxmp/releases/download/<tag>/, over https, or over plain http when the host is
+//     this PC (127.0.0.1, localhost: the tests, a trial). The signature is checked all the same;
+//   - a test build (UPDATER_TEST_KEY) opens no window with SFMP_UPDATER_QUIET set.
+"""
+
+UPDATER_COMMON = r"""// ---- StarFoxMP (patch_updater_c): the release host
+// url is plain http to this PC itself: the one place a release's files may come from without TLS.
+static int sf_loopback_http(const char *url) {
+    static const char *const hosts[] = {"http://127.0.0.1", "http://localhost", "http://[::1]"};
+    if (strchr(url, '@')) return 0;
+    for (size_t i = 0; i < sizeof hosts / sizeof hosts[0]; i++) {
+        size_t n = strlen(hosts[i]);
+        if (!strncmp(url, hosts[i], n) && (url[n] == ':' || url[n] == '/' || !url[n])) return 1;
+    }
+    return 0;
+}
+
+// SFMP_UPDATE_API into C.source (see the top). sf_api_refused when it names a host this program does not ask.
+static int sf_api_refused;
+static void sf_source_from_env(void) {
+    const char *api = getenv("SFMP_UPDATE_API");
+    if (!api || !api[0]) return;
+    size_t n = strlen(api);
+    while (n && api[n - 1] == '/') n--;
+    if (n > 300 || (strncmp(api, "https://", 8) && !sf_loopback_http(api))) {
+        sf_api_refused = 1;
+        return;
+    }
+    snprintf(C.source, PATH_CAP, "%.*s/repos/InfinityMP/starfoxmp/releases/download/%s", (int)n, api, C.tag);
+}
+
+"""
+
+UPDATER_GAME = r"""// ---- StarFoxMP (patch_updater_c): the game's processes
+// A runtime is a program in a folder below the game's (recomp/build/full/recomp_main*): not the launcher, which is
+// beside mods/, and nothing under mods/ (this program).
+#ifdef _WIN32
+#include <winternl.h>
+static int sf_game_prefix(wchar_t *out) {   // the game's folder as the system spells it, a separator at its end
+    wchar_t w[PATH_CAP], full[PATH_CAP];
+    DWORD n = GetFullPathNameW(wide(C.game, w), PATH_CAP, full, NULL);
+    if (!n || n >= PATH_CAP - 2) return 0;
+    if (GetLongPathNameW(full, w, PATH_CAP) - 1 < PATH_CAP - 2) wcscpy(full, w);
+    n = (DWORD)wcslen(full);
+    if (full[n - 1] != L'\\') full[n++] = L'\\', full[n] = 0;
+    wcscpy(out, full);
+    return 1;
+}
+static int sf_is_runtime(const wchar_t *image, const wchar_t *prefix) {
+    size_t n = wcslen(prefix);
+    if (_wcsnicmp(image, prefix, n)) return 0;
+    return wcschr(image + n, L'\\') && _wcsnicmp(image + n, L"mods\\", 5);
+}
+static int sf_game_running(void) {
+    wchar_t prefix[PATH_CAP], image[PATH_CAP], w[PATH_CAP];
+    if (!sf_game_prefix(prefix)) return 0;
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe = {.dwSize = sizeof pe};
+    int running = 0;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !running; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+        HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+        DWORD n = PATH_CAP;
+        if (!h) continue;   // not this player's: no game of this folder
+        if (QueryFullProcessImageNameW(h, 0, image, &n) && WaitForSingleObject(h, 0) == WAIT_TIMEOUT) {
+            if (GetLongPathNameW(image, w, PATH_CAP) - 1 < PATH_CAP - 1) wcscpy(image, w);
+            running = sf_is_runtime(image, prefix);
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+    return running;
+}
+// The game that started this program (--wait-pid), while it still runs: its program and its command line, for
+// --restart. Only a runtime of this game's folder is ever started again.
+static wchar_t sf_exe[PATH_CAP], *sf_cmd;
+static void sf_remember_game(void) {
+    wchar_t prefix[PATH_CAP], w[PATH_CAP];
+    if (!C.restart || !C.wait_pid || !sf_game_prefix(prefix)) return;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)C.wait_pid);
+    if (!h) return;
+    DWORD n = PATH_CAP;
+    if (QueryFullProcessImageNameW(h, 0, sf_exe, &n)) {
+        if (GetLongPathNameW(sf_exe, w, PATH_CAP) - 1 < PATH_CAP - 1) wcscpy(sf_exe, w);
+        if (!sf_is_runtime(sf_exe, prefix)) sf_exe[0] = 0;
+    } else {
+        sf_exe[0] = 0;
+    }
+    ULONG len = 0;
+    NtQueryInformationProcess(h, (PROCESSINFOCLASS)60, NULL, 0, &len);   // ProcessCommandLineInformation
+    UNICODE_STRING *u = sf_exe[0] && len ? malloc(len) : NULL;
+    if (u && NtQueryInformationProcess(h, (PROCESSINFOCLASS)60, u, len, &len) >= 0 && u->Buffer && u->Length &&
+        (sf_cmd = calloc(u->Length / sizeof(wchar_t) + 1, sizeof(wchar_t))))
+        memcpy(sf_cmd, u->Buffer, u->Length);
+    free(u);
+    CloseHandle(h);
+    if (sf_exe[0]) logf_("the game to start again: %ls", sf_cmd ? sf_cmd : sf_exe);
+}
+static void sf_restart(void) {
+    wchar_t dir[PATH_CAP], plain[PATH_CAP + 4];
+    if (!sf_exe[0]) {
+        logf_("the game is not started again: --wait-pid named no running program of this game's folder");
+        return;
+    }
+    wcscpy(dir, sf_exe);
+    wchar_t *slash = wcsrchr(dir, L'\\');
+    if (slash) *slash = 0;
+    _snwprintf(plain, PATH_CAP + 4, L"\"%ls\"", sf_exe);
+    STARTUPINFOW si = {.cb = sizeof si};
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(sf_exe, sf_cmd ? sf_cmd : plain, NULL, NULL, FALSE, CREATE_NEW_PROCESS_GROUP, NULL, dir, &si, &pi)) {
+        logf_("could not start %ls (error %lu)", sf_exe, GetLastError());
+        return;
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    logf_("started %ls", sf_exe);
+}
+#else
+static int sf_game_prefix(char *out) {
+    Path real;
+    if (!realpath(C.game, real)) return 0;
+    return snprintf(out, PATH_CAP, "%s/", real) < PATH_CAP;
+}
+static int sf_is_runtime(const char *image, const char *prefix) {
+    size_t n = strlen(prefix);
+    if (strncmp(image, prefix, n)) return 0;
+    return strchr(image + n, '/') && strncmp(image + n, "mods/", 5);
+}
+static int sf_game_running(void) {
+    Path prefix, link, image;
+    if (!sf_game_prefix(prefix)) return 0;
+    DIR *d = opendir("/proc");
+    if (!d) return 0;
+    int running = 0;
+    for (struct dirent *e; !running && (e = readdir(d));) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9' || strtoul(e->d_name, NULL, 10) == x_pid()) continue;
+        snprintf(link, PATH_CAP, "/proc/%.32s/exe", e->d_name);
+        ssize_t n = readlink(link, image, PATH_CAP - 1);
+        if (n <= 0) continue;
+        image[n] = 0;
+        running = sf_is_runtime(image, prefix);
+    }
+    closedir(d);
+    return running;
+}
+static uint8_t *x_read(const char *path, size_t *n, size_t max);
+static Path sf_exe, sf_cwd;
+static char *sf_cmd;
+static size_t sf_cmd_n;
+static void sf_remember_game(void) {
+    Path prefix, link;
+    if (!C.restart || !C.wait_pid || !sf_game_prefix(prefix)) return;
+    snprintf(link, PATH_CAP, "/proc/%lu/exe", C.wait_pid);
+    ssize_t n = readlink(link, sf_exe, PATH_CAP - 1);
+    sf_exe[n > 0 ? n : 0] = 0;
+    if (!sf_is_runtime(sf_exe, prefix)) sf_exe[0] = 0;
+    snprintf(link, PATH_CAP, "/proc/%lu/cwd", C.wait_pid);
+    n = readlink(link, sf_cwd, PATH_CAP - 1);
+    sf_cwd[n > 0 ? n : 0] = 0;
+    snprintf(link, PATH_CAP, "/proc/%lu/cmdline", C.wait_pid);
+    if (sf_exe[0]) sf_cmd = (char *)x_read(link, &sf_cmd_n, 1 << 20);
+    if (sf_exe[0]) logf_("the game to start again: %s", sf_exe);
+}
+static void sf_restart(void) {
+    if (!sf_exe[0]) {
+        logf_("the game is not started again: --wait-pid named no running program of this game's folder");
+        return;
+    }
+    size_t words = 0;
+    for (size_t i = 0; i < sf_cmd_n; i++) words += !sf_cmd[i];
+    char **argv = calloc(words + 2, sizeof *argv);
+    if (!argv) return;
+    size_t k = 0;
+    for (size_t i = 0; sf_cmd && i < sf_cmd_n && k < words; i += strlen(sf_cmd + i) + 1) argv[k++] = sf_cmd + i;
+    if (!k) argv[k++] = sf_exe;
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() == 0) {
+            setsid();
+            if (!sf_cwd[0] || !chdir(sf_cwd)) execv(sf_exe, argv);
+        }
+        _exit(0);
+    }
+    logf_(pid > 0 ? "started %s" : "could not start %s", sf_exe);
+    free(argv);
+}
+#endif
+
+"""
+
+UPDATER_CURL = r"""// StarFoxMP (patch_updater_c): Linux ships this program (MKWMP: a shell script), so it downloads: with curl, as that
+// script does. https, or plain http to this PC (sf_loopback_http).
+#include <sys/wait.h>
+static int x_download(const char *url, const char *dest, uint64_t max, char *why, size_t cap) {
+    Path part;
+    char limit[32];
+    const int plain = sf_loopback_http(url);
+    if (strncmp(url, "https://", 8) && !plain) return snprintf(why, cap, "not an https address: %s", url), 0;
+    if (snprintf(part, PATH_CAP, "%s.part", dest) >= PATH_CAP) return snprintf(why, cap, "path too long"), 0;
+    snprintf(limit, sizeof limit, "%llu", (unsigned long long)max);
+    pid_t pid = fork();
+    if (pid < 0) return snprintf(why, cap, "curl could not be started"), 0;
+    if (pid == 0) {
+        execlp("curl", "curl", "-fsSL", "--proto", plain ? "=http" : "=https", "--proto-redir", plain ? "=http" : "=https",
+               "--connect-timeout", "30", "--max-filesize", limit, "-A", "starfoxmp-updater", "-o", part, url, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        x_remove(part);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) return snprintf(why, cap, "curl is not installed"), 0;
+        return snprintf(why, cap, "curl failed (%d) for %s", WIFEXITED(status) ? WEXITSTATUS(status) : -1, url), 0;
+    }
+    struct stat st;
+    if (stat(part, &st) || (uint64_t)st.st_size > max) {
+        x_remove(part);
+        return snprintf(why, cap, "the download is larger than it may be"), 0;
+    }
+    x_remove(dest);
+    if (!x_rename(part, dest)) return snprintf(why, cap, "cannot write %s", dest), 0;
+    return 1;
+}
+"""
+
+
+def patch_updater_c(t):
+    name = "updater.c"
+    sf = "   // StarFoxMP"
+    t = anchor_replace(t, "// mkwmp-updater: the MKWMP mod's own updater (docs/native-ui/PHASE3-MOD-ONLINE.md",
+                       UPDATER_HEAD + "//\n// mkwmp-updater: the MKWMP mod's own updater (docs/native-ui/PHASE3-MOD-ONLINE.md", name)
+    # the key: StarFoxMP's, from the build; never MKWMP's
+    t = anchor_replace(t, '    "release1:Zuvb-AuF9DcXEzXRSu49EFrb2ilCQnJl1e4ApQJI9Dw",\n',
+                       "    // StarFoxMP (patch_updater_c): not MKWMP's key. The build gives StarFoxMP's public key (native/\n"
+                       "    // build_plugin.py, from tools/release/release-key.pub); without it this program accepts no release.\n"
+                       "#ifdef UPDATER_RELEASE_KEY\n"
+                       "    UPDATER_RELEASE_KEY,\n"
+                       "#endif\n"
+                       "    NULL,   // upd_sums_verify passes over it: the list is never empty\n", name)
+    # the runtime has no fixed name: every use of RUNTIME_EXE goes (a use left over does not compile)
+    t = anchor_replace(t, '#define RUNTIME_EXE "mkw.exe"\n', "", name)
+    t = anchor_replace(t, '#define RUNTIME_EXE "mkw"\n', "", name)
+    t = anchor_replace(t, "// ---- the system\n#ifdef _WIN32\n", UPDATER_COMMON + "// ---- the system\n#ifdef _WIN32\n", name)
+    t = anchor_replace(t, "// The processor (and the system) run x86-64-v3 code:",
+                       UPDATER_GAME + "// The processor (and the system) run x86-64-v3 code:", name)
+    # the download: plain http to this PC, without a proxy
+    t = anchor_replace(t, "    if (!MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 2048) || !WinHttpCrackUrl(wurl, 0, 0, &u) || "
+                          "u.nScheme != INTERNET_SCHEME_HTTPS)\n",
+                       "    const int plain = sf_loopback_http(url);" + sf + ": this PC's own release host, without TLS or a proxy\n"
+                       "    if (!MultiByteToWideChar(CP_UTF8, 0, url, -1, wurl, 2048) || !WinHttpCrackUrl(wurl, 0, 0, &u) ||\n"
+                       "        (u.nScheme != INTERNET_SCHEME_HTTPS && !(plain && u.nScheme == INTERNET_SCHEME_HTTP)))\n", name)
+    t = anchor_replace(t, 'WinHttpOpen(L"mkwmp-updater", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,',
+                       'WinHttpOpen(L"mkwmp-updater", plain ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,', name)
+    t = anchor_replace(t, "WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)", "WINHTTP_DEFAULT_ACCEPT_TYPES, plain ? 0 : WINHTTP_FLAG_SECURE)",
+                       name)
+    t = anchor_replace(t, "static int x_download(const char *url, const char *dest, uint64_t max, char *why, size_t cap) {\n"
+                          "    (void)dest, (void)max;\n"
+                          '    return snprintf(why, cap, "this build installs from a folder only (--source), not from %s", url), 0;\n'
+                          "}\n", UPDATER_CURL, name)
+    t = anchor_replace(t, '    if (!strncmp(base, "https://", 8)) {\n',
+                       '    if (!strncmp(base, "https://", 8) || sf_loopback_http(base)) {' + sf + ": or this PC's release host\n", name)
+    # the game runs: any runtime of the game's folder
+    t = anchor_replace(t, "    Path exe;\n    join(exe, C.game, RUNTIME_EXE);\n    time_t until = time(NULL) + C.wait_seconds;\n",
+                       "    time_t until = time(NULL) + C.wait_seconds;\n", name)
+    t = anchor_replace(t, "        if (!pid_alive && !x_game_running(exe)) {\n",
+                       "        if (!pid_alive && !sf_game_running()) {" + sf + ": any runtime of the game's folder\n", name)
+    # --restart: the program that was running, with its command line
+    t = anchor_replace(t, "    if (C.restart && C.game[0]) {\n        Path exe;\n        join(exe, C.game, RUNTIME_EXE);\n"
+                          '        if (x_kind(exe) == 1 && x_spawn(exe, C.game)) logf_("started %s", exe);\n'
+                          '        else logf_("could not start %s", exe);\n    }\n',
+                       "    if (C.restart && C.game[0]) sf_restart();" + sf + ": the game --wait-pid named\n", name)
+    # the package's folder by its length (MKWMP: 6 letters)
+    t = anchor_replace(t, 'if (strncmp(e->name, "mkwmp/", 6)) {', 'if (strncmp(e->name, "mkwmp/", sizeof "mkwmp/" - 1)) {', name)
+    t = anchor_replace(t, "        if (len == 6 || e->name[len - 1] == '/') continue;",
+                       "        if (len == sizeof \"mkwmp/\" - 1 || e->name[len - 1] == '/') continue;", name)
+    t = anchor_replace(t, "plan_file('m', e->name + 6, data,", "plan_file('m', e->name + sizeof \"mkwmp/\" - 1, data,", name)
+    # no runtime.pin
+    t = cut_between(t, "    // ---- 3: the runtime this version needs\n", "    free(sums), free(sig);\n",
+                    "    // StarFoxMP (patch_updater_c): MKWMP's step 3 is not here (runtime.pin: the mkw-recomp build a mod version\n"
+                    "    // needs). SpaceAnimalsRecomp updates itself; this program replaces the mod's files and nothing else.\n"
+                    "    free(pin);\n", name)
+    # the arguments: a test build's quiet, the release host, the game's folder, the game to start again
+    t = anchor_replace(t, "    C.wait_seconds = 900;\n",
+                       "    C.wait_seconds = 900;\n"
+                       "#ifdef UPDATER_TEST_KEY\n"
+                       '    if (getenv("SFMP_UPDATER_QUIET")) C.quiet = 1;' + sf + ", tests: no window when online/update.c starts this\n"
+                       "#endif\n", name)
+    t = anchor_replace(t, '        if (C.source[0] && !strncmp(C.source, "http://", 7)) return usage();   // never a release over plain HTTP\n',
+                       '        if (C.source[0] && !strncmp(C.source, "http://", 7)) return usage();   // never a release over plain HTTP\n'
+                       "        if (!C.source[0]) sf_source_from_env();" + sf + ": SFMP_UPDATE_API's host (https, or this PC's)\n", name)
+    t = anchor_replace(t, "    Path path;\n    join(path, C.game, RUNTIME_EXE);\n    if (x_kind(path) != 1) {\n"
+                          '        fprintf(stderr, "mkwmp-updater: %s is not the game\'s folder (no " RUNTIME_EXE ")\\n", C.game);\n',
+                       "    Path path;\n    join(path, C.game, \"mods\");" + sf + ": the folder whose mods/ holds the mod\n"
+                       "    if (x_kind(path) != 2) {\n"
+                       '        fprintf(stderr, "mkwmp-updater: %s is not the game\'s folder (no mods folder)\\n", C.game);\n', name)
+    return anchor_replace(t, "    ui_open();\n    return run();\n",
+                          "    sf_remember_game();" + sf + ": while it still runs\n"
+                          "    ui_open();\n"
+                          "    if (sf_api_refused) {\n"
+                          '        logf_("SFMP_UPDATE_API names a release host that is neither https nor this PC");\n'
+                          '        return finish(EXIT_OTHER, "The release host in SFMP_UPDATE_API is not an https address. Nothing was changed.");\n'
+                          "    }\n"
+                          "    return run();\n", name)
+
+
 PATCHES = {
     "src/seatapi.h": patch_seatapi_h,
+    "src/online/servers.h": patch_servers_h,
+    "src/updater/updater.c": patch_updater_c,
     "src/online/update.c": patch_update_c,
     "src/plat_tls_win.c": patch_plat_tls_win_c,
     "src/online/bugreport.h": patch_bugreport_h,
