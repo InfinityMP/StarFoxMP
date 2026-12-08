@@ -131,10 +131,34 @@ int seat_friend_result(char *out, size_t cap);     // 1 and how the last friend 
 #define INVITE_DATA_MAX 0x100
 int invite_start(void);
 void invite_stop(void);
-void invite_send(const void *data, size_t len);     // the game's invitation app data, to every friend
-int invite_pending(void);                            // an invitation has arrived
+#define INVITE_NAME_MAX 16
+enum { INVITE_FRIEND_PLAYING, INVITE_FRIEND_ONLINE, INVITE_FRIEND_OFFLINE };              // the picker's order
+enum { INVITE_NOT_SENT, INVITE_SENDING, INVITE_SENT, INVITE_FAILED, INVITE_POSTING };     // POSTING: on its way
+enum { INVITE_FRIENDS_NONE, INVITE_FRIENDS_LOADING, INVITE_FRIENDS_READY, INVITE_FRIENDS_FAILED };
+typedef struct InviteFriend {
+    char name[INVITE_NAME_MAX + 1];
+    uint8_t state, sent;                             // INVITE_FRIEND_*, INVITE_* of the invitation being sent
+} InviteFriend;
+void invite_begin(const void *data, size_t len);     // the game's invitation app data: held, and the picker opens
+int invite_friends(InviteFriend *out, int cap, int *status);   // the picker's list (in the game first); its count
+int invite_send_to(const char *name);                // the held invitation goes to this friend; 0: no such friend
+int invite_incoming(char *from, size_t cap);         // 1 and who sent the oldest invitation waiting for an answer
+void invite_answer(int accept);                      // that one: to the game (invite_pending), or dropped
+int invite_pending(void);                            // an accepted invitation waits for the game
 size_t invite_pop(void *out, size_t cap);            // the oldest one (0: none)
 int invite_parse(const char *body, void (*each)(const char *from, const unsigned char *data, size_t len));
+// invite_ui.c: the invitation's two screens (the runtime's "ui" extension and input_filter)
+void invite_ui_start(void);
+void invite_ui_closed(void);                         // the runtime closed the mod's UI (ui.c's on_close)
+int invite_ui_pick(void);                            // the friends picker, a centred popup; 0: this runtime has none
+int invite_ui_can_ask(void);                         // 1: an invitation's notification can take the player's answer
+void invite_ui_tick(uint64_t now_ms);                // the notification's life: shown, expired
+// Accepting takes the confirm button held for INVITE_HOLD_FRAMES frames of the pad (60 Hz: a second).
+enum { INVITE_HOLD_FRAMES = 60 };
+enum { INVITE_HOLD_IDLE, INVITE_HOLD_ACCEPT, INVITE_HOLD_DECLINE };
+typedef struct InviteHold { int armed, frames; } InviteHold;
+int invite_hold_step(InviteHold *h, int a, int b);   // one frame with A and B as they are; INVITE_HOLD_*
+void invite_ring_draw(uint8_t *rgba, int size, float fraction);   // the button in its progress ring, RGBA
 int autopilot_parse(const char *line);
 // chat.c: the game's GameChat session (nn::chat), answered by the mod in online mode
 enum { CHAT_ROOM_SIZE = 0xf0, CHAT_ROOM_MEMBERS = 11 };   // nn::chat::RoomInfo as the game reads it

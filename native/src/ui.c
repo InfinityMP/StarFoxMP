@@ -457,6 +457,7 @@ int ui_discord_ask(const char *url) {
 static void on_close(void *user) {
     (void)user;
     g_ui = NULL;   // the registrations are gone; a job that ends later tells nobody
+    invite_ui_closed();
 }
 
 // The entries of the first runtime with the header: a table that ends before them, or lacks one, is not used.

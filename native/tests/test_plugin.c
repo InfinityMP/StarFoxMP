@@ -1592,6 +1592,8 @@ static void test_ui(void) {
     if (g_ui_close) g_ui_close(NULL);
 }
 
+#include "test_invite.h"
+
 // ---- prof.c: where a slow frame's time went ---------------------------------------------------------------------------
 static void prof_slow(SarCpu *c) {   // an override that blocks, as a poll with a timeout does
     uint64_t w = prof_wait_begin();
@@ -1676,6 +1678,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     test_ui();
     test_seat();
     test_invite_parse();
+    test_invite_ui();
     test_old_runtime();
     test_crypto();
     test_prof();

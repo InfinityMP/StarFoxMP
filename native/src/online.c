@@ -237,14 +237,15 @@ static void ov_friend_invite_pop(SarCpu *c) {
     if (!invite_pending() && g_clear_event) g_api->call(c, g_clear_event, 1, quiet_event(c, EV_FRIEND_INVITE));
     ret_x(c, 1);
 }
-// StartFriendInvitation(uid, count, desc, appdata, size): the system's friend picker; the mod invites every friend.
+// StartFriendInvitation(uid, count, desc, appdata, size): the system's friend picker; the mod's own opens (invite_ui.c) and
+// the call returns at once, as a call that sent nothing: a picker closed without a choice needs no other answer.
 static void ov_start_friend_invite(SarCpu *c) {
-    invite_send(arg_p(c, 3), (size_t)arg_x(c, 4));
+    invite_begin(arg_p(c, 3), (size_t)arg_x(c, 4));
     ret_x(c, 0);
 }
-// StartSendingFriendInvitation(uid, ids, n, desc, appdata, size): given friends; the mod invites every friend.
+// StartSendingFriendInvitation(uid, ids, n, desc, appdata, size): given friends, by ids the mod cannot name: its picker too.
 static void ov_send_friend_invite(SarCpu *c) {
-    invite_send(arg_p(c, 4), (size_t)arg_x(c, 5));
+    invite_begin(arg_p(c, 4), (size_t)arg_x(c, 5));
     ret_x(c, 0);
 }
 static void ov_purchased_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_PURCHASED)); }

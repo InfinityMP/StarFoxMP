@@ -4,9 +4,14 @@
 // the friends; StartSendingFriendInvitation: given friends) carrying 0x48 bytes of the game's app data (the sender's
 // account and user id, its party lobby and sign-in session). The recipient's system raises the invitation
 // notification event and the game pops the app data (TryPopFriendInvitationNotificationInfo), then asks the host to
-// let it in over the game's own messaging. The recomp has no friend service, so the mod carries the app data:
-// POST /seat/v1/invites to every friend (the seat server keeps the friendships), and the recipient polls
-// GET /seat/v1/invites. online.c raises the event and pops from the queue kept here.
+// let it in over the game's own messaging. The recomp has no friend service, so the mod carries the app data and
+// plays the system's two parts (invite_ui.c):
+//   - sending: the invitation is held and the friends picker opens; POST /seat/v1/invites goes to the friends the
+//     player chose there (the seat server keeps the friendships and says who is in the game). Closing the picker
+//     without choosing sends nothing. Where the runtime cannot show the picker, every friend is invited, as before;
+//   - receiving: GET /seat/v1/invites is polled; an invitation waits for the player's answer (the notification, held
+//     to accept) and only an accepted one reaches the game: online.c raises the event and pops from the queue here.
+// Only the game's private matches use this: matchmaking never comes through here.
 
 #include "sfmp.h"
 #include "seatapi.h"
@@ -19,31 +24,147 @@
 
 #define INVITE_POLL_MS 2000
 #define INVITE_QUEUE 8
+#define FRIENDS_WANTED_MS 4000   // the picker asked for the list this recently: it is read again at each poll
+
+_Static_assert(INVITE_NAME_MAX == SEATAPI_NAME_MAX, "a gamertag's length");
+
+typedef struct Incoming {
+    char from[INVITE_NAME_MAX + 1];
+    unsigned char data[INVITE_DATA_MAX];
+    size_t len;
+} Incoming;
 
 static atomic_flag g_lock = ATOMIC_FLAG_INIT;
+// sending: the game's invitation, and who gets it
 static unsigned char g_out[INVITE_DATA_MAX];
 static size_t g_out_len;
-static int g_out_pending;
+static int g_out_all;                              // to every friend (no picker)
+static InviteFriend g_friends[SEATAPI_FRIENDS_MAX];
+static int g_nfriends, g_friends_status;           // INVITE_FRIENDS_*
+static uint64_t g_friends_wanted;                  // plat_ms of the picker's last build (0: never)
+// receiving: waiting for the player's answer, then accepted and waiting for the game
+static Incoming g_ask[INVITE_QUEUE];
+static int g_ask_n;
 static unsigned char g_in[INVITE_QUEUE][INVITE_DATA_MAX];
 static size_t g_in_len[INVITE_QUEUE];
 static int g_in_n;
-static atomic_int g_stop;
+static atomic_int g_stop, g_wake;
 static PlatThread *g_thread;
 
 static void lock(void) { while (atomic_flag_test_and_set_explicit(&g_lock, memory_order_acquire)) {} }
 static void unlock(void) { atomic_flag_clear_explicit(&g_lock, memory_order_release); }
 
-void invite_send(const void *data, size_t len) {
+// ---- sending ------------------------------------------------------------------------------------------------------
+void invite_begin(const void *data, size_t len) {
     if (!data || !len) return;
     if (len > INVITE_DATA_MAX) len = INVITE_DATA_MAX;
     lock();
     memcpy(g_out, data, len);
     g_out_len = len;
-    g_out_pending = 1;
+    g_out_all = 0;
+    for (int i = 0; i < g_nfriends; i++) g_friends[i].sent = INVITE_NOT_SENT;   // a new invitation: nobody has it yet
+    g_friends_wanted = plat_ms();
     unlock();
-    sfmp_log("invite: the game invites its friends (%zu bytes)", len);
+    if (invite_ui_pick()) {
+        sfmp_log("invite: the game invites (%zu bytes): the friends picker is open", len);
+    } else {
+        lock();
+        g_out_all = 1;
+        unlock();
+        sfmp_log("invite: the game invites its friends (%zu bytes); no picker on this runtime: every friend", len);
+    }
+    atomic_store(&g_wake, 1);
 }
 
+static int rank(const char *state) { return !strcmp(state, "playing") ? INVITE_FRIEND_PLAYING : !strcmp(state, "online") ? INVITE_FRIEND_ONLINE : INVITE_FRIEND_OFFLINE; }
+static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+static int name_cmp(const char *a, const char *b) {
+    for (; *a && lower((unsigned char)*a) == lower((unsigned char)*b); a++, b++) {}
+    return lower((unsigned char)*a) - lower((unsigned char)*b);
+}
+static int friend_before(const InviteFriend *a, const InviteFriend *b) {
+    return a->state != b->state ? a->state < b->state : name_cmp(a->name, b->name) < 0;
+}
+
+// The seat server's friends as the picker lists them: those in the game first, then online, then offline, each group
+// by name. Who was already sent this invitation keeps that mark.
+void invite_friends_set(const SeatApiFriends *f) {
+    static InviteFriend next[SEATAPI_FRIENDS_MAX];   // only the invite thread (and the tests) come here
+    int n = 0;
+    for (int i = 0; i < f->nfriends && n < SEATAPI_FRIENDS_MAX; i++) {
+        InviteFriend x = {.state = (uint8_t)rank(f->friends[i].state)};
+        snprintf(x.name, sizeof x.name, "%s", f->friends[i].name);
+        int at = n++;
+        for (; at > 0 && friend_before(&x, &next[at - 1]); at--) next[at] = next[at - 1];
+        next[at] = x;
+    }
+    lock();
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < g_nfriends; j++)
+            if (!strcmp(next[i].name, g_friends[j].name)) next[i].sent = g_friends[j].sent;
+    memcpy(g_friends, next, sizeof next[0] * (size_t)n);
+    g_nfriends = n;
+    g_friends_status = INVITE_FRIENDS_READY;
+    unlock();
+}
+
+int invite_friends(InviteFriend *out, int cap, int *status) {
+    lock();
+    g_friends_wanted = plat_ms();
+    int n = g_nfriends < cap ? g_nfriends : cap;
+    memcpy(out, g_friends, sizeof out[0] * (size_t)n);
+    if (g_friends_status == INVITE_FRIENDS_NONE) g_friends_status = INVITE_FRIENDS_LOADING;
+    if (status) *status = g_friends_status;
+    unlock();
+    return n;
+}
+
+int invite_send_to(const char *name) {
+    int found = 0;
+    lock();
+    for (int i = 0; i < g_nfriends && g_out_len; i++)
+        if (!strcmp(g_friends[i].name, name)) {
+            if (g_friends[i].sent == INVITE_NOT_SENT || g_friends[i].sent == INVITE_FAILED) g_friends[i].sent = INVITE_SENDING;
+            found = 1;
+        }
+    unlock();
+    if (found) atomic_store(&g_wake, 1);
+    return found;
+}
+
+// The POST's body for what waits to be sent: {"to":[the chosen friends],"data":"<hex>"}, or "to":[] (the server reads
+// that as every friend) only when no picker chose. 0: nothing to send.
+size_t invite_post_body(char *json, size_t cap) {
+    size_t o = 0;
+    int n = 0;
+    lock();
+    int all = g_out_all;
+    if (g_out_len && cap > 2 * g_out_len + 64 + (size_t)g_nfriends * (INVITE_NAME_MAX + 3)) {
+        o = (size_t)snprintf(json, cap, "{\"to\":[");
+        for (int i = 0; i < g_nfriends && !all; i++)
+            if (g_friends[i].sent == INVITE_SENDING) {
+                g_friends[i].sent = INVITE_POSTING;
+                o += (size_t)snprintf(json + o, cap - o, "%s\"%s\"", n++ ? "," : "", g_friends[i].name);
+            }
+        o += (size_t)snprintf(json + o, cap - o, "],\"data\":\"");
+        for (size_t i = 0; i < g_out_len; i++) o += (size_t)snprintf(json + o, cap - o, "%02x", g_out[i]);
+        o += (size_t)snprintf(json + o, cap - o, "\"}");
+    }
+    unlock();
+    return all || n ? o : 0;
+}
+
+// How the POST went (1 sent, 0 refused, -1 to be sent again): the friends it named are marked, and an invitation to
+// everyone is done.
+void invite_posted(int ok) {
+    lock();
+    if (ok >= 0) g_out_all = 0;
+    for (int i = 0; i < g_nfriends; i++)
+        if (g_friends[i].sent == INVITE_POSTING) g_friends[i].sent = ok < 0 ? INVITE_SENDING : ok ? INVITE_SENT : INVITE_FAILED;
+    unlock();
+}
+
+// ---- receiving ----------------------------------------------------------------------------------------------------
 int invite_pending(void) {
     lock();
     int n = g_in_n;
@@ -63,6 +184,32 @@ size_t invite_pop(void *out, size_t cap) {
     }
     unlock();
     return len;
+}
+
+int invite_incoming(char *from, size_t cap) {
+    lock();
+    int has = g_ask_n > 0;
+    if (has && cap) snprintf(from, cap, "%s", g_ask[0].from);
+    unlock();
+    return has;
+}
+
+void invite_answer(int accept) {
+    char from[INVITE_NAME_MAX + 1] = "";
+    int had = 0;
+    lock();
+    if (g_ask_n > 0) {
+        had = 1;
+        snprintf(from, sizeof from, "%s", g_ask[0].from);
+        if (accept && g_in_n < INVITE_QUEUE) {
+            memcpy(g_in[g_in_n], g_ask[0].data, g_ask[0].len);
+            g_in_len[g_in_n++] = g_ask[0].len;
+        }
+        memmove(&g_ask[0], &g_ask[1], sizeof g_ask[0] * (size_t)(g_ask_n - 1));
+        g_ask_n--;
+    }
+    unlock();
+    if (had) sfmp_log("invite: %s's invitation %s", from[0] ? from : "a friend", accept ? "accepted: the game gets it" : "not accepted");
 }
 
 static int hexval(char c) {
@@ -117,58 +264,89 @@ int invite_parse(const char *body, void (*each)(const char *from, const unsigned
     }
     return n;
 }
-static void received(const char *from, const unsigned char *data, size_t len) {
+
+// An invitation arrived: it waits for the player's answer (a newer one of the same friend takes the older one's
+// place). Where nothing can ask the player, it goes to the game at once, as before the notification existed.
+void invite_deliver(const char *from, const unsigned char *data, size_t len) {
+    if (!len || len > INVITE_DATA_MAX) return;
     lock();
-    if (g_in_n < INVITE_QUEUE) {
-        memcpy(g_in[g_in_n], data, len);
-        g_in_len[g_in_n] = len;
-        g_in_n++;
+    int at = g_ask_n;
+    for (int i = 0; i < g_ask_n; i++)
+        if (from[0] && !strcmp(g_ask[i].from, from)) at = i;
+    if (at < INVITE_QUEUE) {
+        snprintf(g_ask[at].from, sizeof g_ask[at].from, "%s", from);
+        memcpy(g_ask[at].data, data, len);
+        g_ask[at].len = len;
+        if (at == g_ask_n) g_ask_n++;
     }
     unlock();
     sfmp_log("invite: %s invites you (%zu bytes)", from[0] ? from : "a friend", len);
+    if (!invite_ui_can_ask()) invite_answer(1);
 }
 
+// ---- the thread ---------------------------------------------------------------------------------------------------
 static void sleep_unless_stopped(uint32_t ms) {
-    for (uint32_t t = 0; t < ms && !atomic_load(&g_stop); t += 100) plat_sleep_ms(100);
+    for (uint32_t t = 0; t < ms && !atomic_load(&g_stop) && !atomic_load(&g_wake); t += 100) {
+        plat_sleep_ms(100);
+        invite_ui_tick(plat_ms());
+    }
+}
+
+static int friends_wanted(void) {
+    lock();
+    uint64_t at = g_friends_wanted;
+    unlock();
+    return at && plat_ms() - at < FRIENDS_WANTED_MS;
 }
 
 static void invite_thread(void *arg) {
     (void)arg;
+    static SeatApiFriends friends;
     char base[256], name[SEATAPI_NAME_MAX + 1], pin[SEATAPI_PIN_LEN + 1], token[160] = "";
-    while (!atomic_load(&g_stop) && !seat_credentials(base, sizeof base, name, sizeof name, pin, sizeof pin))
+    while (!atomic_load(&g_stop) && !seat_credentials(base, sizeof base, name, sizeof name, pin, sizeof pin)) {
+        atomic_store(&g_wake, 0);
         sleep_unless_stopped(1000);
+    }
     while (!atomic_load(&g_stop)) {
+        atomic_store(&g_wake, 0);
         if (!token[0]) {
             SeatApiPresence p;
             SeatApiResult r = seatapi_sign_in(base, name, pin, &p);
             if (r.status != 200 && r.status != 201) {
                 sfmp_log("invite: sign-in to the seat server failed (%d %s); again in 30 s", r.status, r.code);
+                lock();
+                if (g_friends_status == INVITE_FRIENDS_LOADING) g_friends_status = INVITE_FRIENDS_FAILED;
+                unlock();
                 sleep_unless_stopped(30000);
                 continue;
             }
             snprintf(token, sizeof token, "%s", p.token);
         }
-        char url[400], body[4096];
-        lock();
-        int send = g_out_pending;
-        char json[2 * INVITE_DATA_MAX + 64];
-        if (send) {
-            int o = snprintf(json, sizeof json, "{\"to\":[],\"data\":\"");
-            for (size_t i = 0; i < g_out_len; i++) o += snprintf(json + o, sizeof json - (size_t)o, "%02x", g_out[i]);
-            snprintf(json + o, sizeof json - (size_t)o, "\"}");
-            g_out_pending = 0;
+        if (friends_wanted()) {   // the picker is open: who is in the game now
+            SeatApiResult r = seatapi_friends(base, token, &friends);
+            if (r.status == 200) {
+                invite_friends_set(&friends);
+            } else {
+                sfmp_log("invite: the friends list was not read (%d %s)", r.status, r.code);
+                lock();
+                if (g_friends_status != INVITE_FRIENDS_READY) g_friends_status = INVITE_FRIENDS_FAILED;
+                unlock();
+                if (r.status == 401) { token[0] = 0; continue; }
+            }
         }
-        unlock();
+        char url[400], body[4096];
+        static char json[2 * INVITE_DATA_MAX + 64 + SEATAPI_FRIENDS_MAX * (INVITE_NAME_MAX + 3) + 1];
         snprintf(url, sizeof url, "%s/seat/v1/invites", base);
-        if (send) {
+        if (invite_post_body(json, sizeof json)) {
             PlatHttpResult h = plat_http("POST", url, token, json, body, sizeof body, 10000);
             if (h.status == 200) sfmp_log("invite: sent (%.200s)", body);
             else sfmp_log("invite: sending failed (HTTP %d)", h.status);
-            if (h.status == 401) { token[0] = 0; lock(); g_out_pending = 1; unlock(); continue; }
+            invite_posted(h.status == 401 ? -1 : h.status == 200);
+            if (h.status == 401) { token[0] = 0; continue; }   // what waits is sent with the next token
         }
         body[0] = 0;
         PlatHttpResult h = plat_http("GET", url, token, NULL, body, sizeof body, 10000);
-        if (h.status == 200) invite_parse(body, received);
+        if (h.status == 200) invite_parse(body, invite_deliver);
         else if (h.status == 401) { token[0] = 0; continue; }
         sleep_unless_stopped(INVITE_POLL_MS);
     }
@@ -184,4 +362,14 @@ int invite_start(void) {
 void invite_stop(void) {
     atomic_store(&g_stop, 1);
     if (g_thread) { plat_thread_join(g_thread); g_thread = NULL; }
+}
+
+// The tests': everything forgotten.
+void invite_reset(void) {
+    lock();
+    g_out_len = 0;
+    g_out_all = g_nfriends = g_ask_n = g_in_n = 0;
+    g_friends_status = INVITE_FRIENDS_NONE;
+    g_friends_wanted = 0;
+    unlock();
 }

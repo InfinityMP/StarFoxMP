@@ -1,0 +1,327 @@
+// StarFoxMP: the two screens of a game invitation (invite.c carries it), which on a console are the system's.
+//
+//   The friends picker   INVITE FRIENDS in the game's lobby opens a centred popup (a POPUP page of the runtime's "ui"
+//                        extension) listing the player's friends, those in the game first, then online, then offline.
+//                        Pressing a friend sends them the invitation; Done, Back or a click outside closes it.
+//   The notification     an invitation that arrives shows at the top right (a toast) with who invites and "Hold A to
+//                        accept": the button must stay down for about a second, a bar and a ring filling meanwhile,
+//                        and only then does the game get the invitation. B declines; after 20 s it goes by itself.
+//                        The pad is read in the runtime's input_filter; while the notification shows, A and B are
+//                        the notification's and the game does not see them (a button already down when it appears
+//                        stays the game's until released, so nobody accepts by accident).
+//
+// The ring is a texture of the mod's (the button's letter in a ring that fills clockwise), given as the toast's icon.
+// On a runtime without input_filter the toast asks to open the menu, where a question (Accept / Decline) waits; on
+// one without the "ui" extension the runtime's notice line says the same as the toast.
+#include "sfmp.h"
+
+#include "sar_ui.h"
+
+#include "plat.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#define PAGE "invite"
+#define TOAST "invite"
+#define ASK "invite"
+
+enum { SHOW_MS = 20000, ASK_MS = 60000, RING = 64, RING_STEPS = 24, CELLS = 12 };
+enum { MODE_NONE, MODE_HOLD, MODE_ASK };
+
+static const SarUiApi *g_ui;
+static int g_mode, g_picker;
+static PlatLock g_lock = PLAT_LOCK_INIT;
+static struct {
+    int active;
+    char from[INVITE_NAME_MAX + 1];
+    uint64_t shown;
+    InviteHold hold;
+    int step;          // 0..RING_STEPS of the hold, as last drawn
+} g_n;
+static int g_swallow;  // the hold ended with the buttons down: they stay the notification's until released
+static unsigned g_frame;
+static uint32_t g_ring_tex;
+static uint8_t g_ring[RING * RING * 4];
+
+// ---- the hold -----------------------------------------------------------------------------------------------------
+// One frame (60 Hz) of the notification's buttons. Nothing counts until both were seen released.
+int invite_hold_step(InviteHold *h, int a, int b) {
+    if (!h->armed) {
+        if (!a && !b) h->armed = 1;
+        return INVITE_HOLD_IDLE;
+    }
+    if (b) return INVITE_HOLD_DECLINE;
+    if (!a) {
+        h->frames = 0;
+        return INVITE_HOLD_IDLE;
+    }
+    return ++h->frames >= INVITE_HOLD_FRAMES ? INVITE_HOLD_ACCEPT : INVITE_HOLD_IDLE;
+}
+
+// ---- the ring -----------------------------------------------------------------------------------------------------
+// Where (dx, dy) is around the centre: 0 at twelve o'clock, clockwise to 1.
+static float turn_of(float dx, float dy) {
+    float x = -dy, y = dx, ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
+    float hi = ax > ay ? ax : ay, lo = ax > ay ? ay : ax;
+    if (hi <= 0) return 0;
+    float a = lo / hi, s = a * a;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;   // atan, 0..1
+    if (ay > ax) r = 1.57079637f - r;
+    if (x < 0) r = 3.14159274f - r;
+    if (y < 0) r = -r;
+    r /= 6.28318548f;
+    return r < 0 ? r + 1 : r;
+}
+
+// The confirm button in its progress ring, size x size RGBA (straight alpha): a dark disc with the letter A, a faint
+// track around it and, over the track, the part of the ring held so far (fraction 0 to 1, clockwise from the top).
+void invite_ring_draw(uint8_t *rgba, int size, float fraction) {
+    static const uint8_t kA[7] = {0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11};   // 5 x 7, bit 4 the left column
+    const float c = (float)size / 2, outer = c * 0.97f, inner = c * 0.74f, cell = (float)size / 16;
+    const float lx = c - cell * 2.5f, ly = c - cell * 3.5f;
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++) {
+            int disc = 0, track = 0, fill = 0, letter = 0;
+            for (int s = 0; s < 9; s++) {   // 3 x 3 samples a pixel
+                float px = (float)x + ((float)(s % 3) + 0.5f) / 3, py = (float)y + ((float)(s / 3) + 0.5f) / 3;
+                float dx = px - c, dy = py - c, d2 = dx * dx + dy * dy;
+                if (d2 > outer * outer) continue;
+                if (d2 >= inner * inner) {
+                    if (fraction > 0 && turn_of(dx, dy) <= fraction) fill++;
+                    else track++;
+                    continue;
+                }
+                int col = (int)((px - lx) / cell), row = (int)((py - ly) / cell);
+                if (px >= lx && py >= ly && col < 5 && row < 7 && (kA[row] >> (4 - col) & 1)) letter++;
+                else disc++;
+            }
+            int n = disc + track + fill + letter;
+            uint8_t *p = rgba + ((size_t)y * (size_t)size + (size_t)x) * 4;
+            if (!n) { p[0] = p[1] = p[2] = p[3] = 0; continue; }
+            // disc 24 28 38 / 235, track 255 255 255 / 70, fill 90 212 110 / 255, letter 255 255 255 / 255
+            int alpha = disc * 235 + track * 70 + fill * 255 + letter * 255;
+            p[0] = (uint8_t)((disc * 235 * 24 + track * 70 * 255 + fill * 255 * 90 + letter * 255 * 255) / alpha);
+            p[1] = (uint8_t)((disc * 235 * 28 + track * 70 * 255 + fill * 255 * 212 + letter * 255 * 255) / alpha);
+            p[2] = (uint8_t)((disc * 235 * 38 + track * 70 * 255 + fill * 255 * 110 + letter * 255 * 255) / alpha);
+            p[3] = (uint8_t)(alpha / 9);
+        }
+}
+
+// ---- the notification (everything below runs with g_lock held) --------------------------------------------------------
+static const char *who(void) { return g_n.from[0] ? g_n.from : "A friend"; }
+
+static void ring_show(const SarUiApi *ui) {
+    if (!ui || !ui->texture_create || !ui->texture_update) return;
+    invite_ring_draw(g_ring, RING, (float)g_n.step / RING_STEPS);
+    if (!g_ring_tex) g_ring_tex = ui->texture_create(ui->ctx, RING, RING, g_ring, RING * 4, 0);
+    else ui->texture_update(ui->ctx, g_ring_tex, g_ring, RING * 4);
+}
+
+static void show(uint64_t now) {
+    const SarUiApi *ui = g_ui;
+    char title[64], text[128], bar[CELLS + 1];
+    int cells = g_n.step * CELLS / RING_STEPS;
+    for (int i = 0; i < CELLS; i++) bar[i] = i < cells ? '#' : '-';
+    bar[CELLS] = 0;
+    snprintf(title, sizeof title, "%s invites you", who());
+    if (g_mode == MODE_HOLD) snprintf(text, sizeof text, "Hold A to accept  [%s]  B: decline", bar);
+    else snprintf(text, sizeof text, "Open the menu (F1) to answer.");
+    uint64_t life = g_mode == MODE_HOLD ? SHOW_MS : ASK_MS, age = now - g_n.shown;
+    if (ui && ui->toast) {
+        ring_show(ui);
+        SarUiToast t = {.size = sizeof t, .tone = SAR_UI_TONE_INFO, .id = TOAST, .title = title, .text = text,
+                        .icon = {.kind = g_ring_tex ? SAR_UI_ICON_TEXTURE : SAR_UI_ICON_AVATAR, .texture = g_ring_tex, .name = g_n.from},
+                        .seconds = (float)(age < life ? life - age : 0) / 1000 + 0.5f};
+        ui->toast(ui->ctx, &t);
+    } else if (g_api->notice) {
+        char line[200];
+        snprintf(line, sizeof line, "%s: %s", title, text);
+        g_api->notice(line, (int)((age < life ? life - age : 0) / 1000) + 1);
+    }
+}
+
+// The notification ends: how 1 accepted, 0 declined, -1 nobody answered in time.
+static void finish(int how, int from_answer) {
+    const SarUiApi *ui = g_ui;
+    char line[96];
+    invite_answer(how == 1);
+    g_n.active = 0;
+    g_swallow = g_mode == MODE_HOLD && g_n.hold.armed;
+    if (how == 1) snprintf(line, sizeof line, "Joining %s", who());
+    else snprintf(line, sizeof line, how ? "%s's invitation ran out" : "%s's invitation declined", who());
+    if (ui && ui->toast) {
+        if (how == 1) {
+            SarUiToast t = {.size = sizeof t, .tone = SAR_UI_TONE_OK, .id = TOAST, .title = line,
+                            .text = "The game takes the invitation.", .seconds = 4};
+            ui->toast(ui->ctx, &t);
+        } else if (ui->remove) {
+            ui->remove(ui->ctx, SAR_UI_TOAST, TOAST);
+        }
+        if (g_mode == MODE_ASK && !from_answer && ui->remove) ui->remove(ui->ctx, SAR_UI_ASK, ASK);
+    } else if (g_api->notice) {
+        g_api->notice(line, 3);
+    }
+}
+
+static void asked(void *user, const char *id, int32_t answer) {
+    (void)user, (void)id;
+    plat_lock(&g_lock);
+    if (g_n.active && g_mode == MODE_ASK) finish(answer == 0 ? 1 : 0, 1);
+    plat_unlock(&g_lock);
+}
+
+static void tick(uint64_t now) {
+    if (g_mode == MODE_NONE) return;
+    if (g_n.active) {
+        if (now - g_n.shown >= (uint64_t)(g_mode == MODE_HOLD ? SHOW_MS : ASK_MS)) finish(-1, 0);
+        return;
+    }
+    if (!invite_incoming(g_n.from, sizeof g_n.from)) return;
+    g_n.active = 1;
+    g_n.shown = now;
+    g_n.hold = (InviteHold){0};
+    g_n.step = 0;
+    show(now);
+    const SarUiApi *ui = g_ui;
+    if (g_mode == MODE_ASK && ui) {
+        static const char *const answers[] = {"Accept", "Decline"};
+        char title[64];
+        snprintf(title, sizeof title, "%s invites you", who());
+        SarUiAsk q = {.size = sizeof q, .style = SAR_UI_BUTTON_PRIMARY, .id = ASK, .title = title,
+                      .text = "Join their game now?", .answers = answers, .n_answers = 2, .answer = asked};
+        ui->ask(ui->ctx, &q);
+    }
+}
+
+void invite_ui_tick(uint64_t now_ms) {
+    plat_lock(&g_lock);
+    tick(now_ms);
+    plat_unlock(&g_lock);
+}
+
+// Player 1's pad, 60 times a second, before the game reads it.
+static void filter(SarPad *pad, void *user) {
+    (void)user;
+    if (pad->player != 0) return;
+    const uint64_t ab = 1ull << SAR_PAD_A | 1ull << SAR_PAD_B;
+    int a = (pad->buttons >> SAR_PAD_A & 1) != 0, b = (pad->buttons >> SAR_PAD_B & 1) != 0;
+    plat_lock(&g_lock);
+    if (++g_frame % 6 == 0) tick(plat_ms());
+    if (g_n.active && g_mode == MODE_HOLD) {
+        int ev = invite_hold_step(&g_n.hold, a, b);
+        if (g_n.hold.armed) pad->buttons &= ~ab;
+        if (ev != INVITE_HOLD_IDLE) {
+            finish(ev == INVITE_HOLD_ACCEPT, 0);
+        } else {
+            int step = g_n.hold.frames * RING_STEPS / INVITE_HOLD_FRAMES;
+            if (step != g_n.step) {
+                int cells = g_n.step * CELLS / RING_STEPS;
+                g_n.step = step;
+                if (step * CELLS / RING_STEPS != cells) show(plat_ms());   // the bar moved: the toast again
+                else ring_show(g_ui);
+            }
+        }
+    } else if (g_swallow) {
+        if (!a && !b) g_swallow = 0;
+        else pad->buttons &= ~ab;
+    }
+    plat_unlock(&g_lock);
+}
+
+int invite_ui_can_ask(void) { return g_mode != MODE_NONE; }
+
+// ---- the friends picker -------------------------------------------------------------------------------------------
+static void picker_build(const SarUiBuilder *b, void *user) {
+    (void)user;
+    static const char *const kState[] = {"In the game", "Online", "Offline"};
+    static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
+    static const char *const act[] = {"Invite"};
+    static InviteFriend list[100];   // the UI thread's
+    int status = INVITE_FRIENDS_NONE, playing = 0, sent = 0, failed = 0;
+    int n = invite_friends(list, (int)(sizeof list / sizeof list[0]), &status);
+    for (int i = 0; i < n; i++) {
+        playing += list[i].state == INVITE_FRIEND_PLAYING;
+        sent += list[i].sent != INVITE_NOT_SENT && list[i].sent != INVITE_FAILED;
+        failed += list[i].sent == INVITE_FAILED;
+    }
+    if (n) {
+        char line[160];
+        snprintf(line, sizeof line, "%d of your %d friends %s in the game. Choose who gets the invitation.", playing, n,
+                 playing == 1 ? "is" : "are");
+        b->text(b, SAR_UI_TONE_DIM, line);
+    } else if (status == INVITE_FRIENDS_FAILED) {
+        b->text(b, SAR_UI_TONE_WARN, "The server did not give your friends list. It is asked again.");
+    } else if (status != INVITE_FRIENDS_READY) {
+        b->busy(b, "Asking who is around...");
+    }
+    if (n || status == INVITE_FRIENDS_READY) {
+        b->list_begin(b, "invite.friends", "No friends yet: add them by gamertag under StarFoxMP > Online.");
+        for (int i = 0; i < n; i++) {
+            const InviteFriend *f = &list[i];
+            char id[INVITE_NAME_MAX + 4];
+            snprintf(id, sizeof id, "f:%s", f->name);
+            int state = f->state <= INVITE_FRIEND_OFFLINE ? f->state : INVITE_FRIEND_OFFLINE;
+            int going = f->sent == INVITE_SENDING || f->sent == INVITE_POSTING;
+            const char *mark = f->sent == INVITE_SENT ? "Invited" : going ? "Inviting..." : f->sent == INVITE_FAILED ? "Not sent" : NULL;
+            int pressed;
+            if (SAR_UI_HAS(b, SarUiBuilder, list_item2) && b->list_item2) {
+                SarUiListItem it = {.size = sizeof it, .flags = going ? SAR_UI_BUSY : 0, .id = id, .title = f->name,
+                                    .detail = mark ? mark : kState[state], .subtitle = mark ? kState[state] : NULL,
+                                    .icon = {.kind = SAR_UI_ICON_AVATAR, .name = f->name},
+                                    .tone = f->sent == INVITE_FAILED ? SAR_UI_TONE_WARN : kTone[state],
+                                    .actions = act, .n_actions = f->sent == INVITE_SENT || going ? 0 : 1};
+                pressed = b->list_item2(b, &it);
+            } else {
+                pressed = b->list_item(b, id, f->name, mark ? mark : kState[state], NULL, SAR_UI_BADGE_NONE, act, 1);
+            }
+            if (pressed) invite_send_to(f->name);
+        }
+        b->list_end(b);
+    }
+    if (failed) b->text(b, SAR_UI_TONE_WARN, "The server did not take an invitation (too many in an hour, or no connection). Press the friend to try again.");
+    if (b->button(b, "invite.done", sent ? "Done" : "Cancel", SAR_UI_BUTTON_NORMAL)) {
+        const SarUiApi *ui = g_ui;
+        if (ui && g_picker) ui->popup(ui->ctx, NULL);
+    }
+}
+
+int invite_ui_pick(void) {
+    const SarUiApi *ui = g_ui;
+    return ui && g_picker && ui->popup(ui->ctx, PAGE);
+}
+
+// ---- start --------------------------------------------------------------------------------------------------------
+void invite_ui_closed(void) {
+    plat_lock(&g_lock);
+    g_ui = NULL;
+    g_picker = 0;
+    g_ring_tex = 0;
+    if (g_mode == MODE_ASK) g_mode = MODE_NONE, g_n.active = 0;   // the question went with the UI
+    plat_unlock(&g_lock);
+}
+
+void invite_ui_start(void) {
+    const SarUiApi *ui = sar_ui_get(g_api);
+    if (ui && !(ui->version >= SAR_UI_VERSION && ui->size >= offsetof(SarUiApi, on_close) + sizeof ui->on_close && ui->page && ui->toast))
+        ui = NULL;
+    plat_lock(&g_lock);
+    memset(&g_n, 0, sizeof g_n);
+    g_swallow = 0;
+    g_ring_tex = 0;
+    g_ui = ui;
+    g_picker = 0;
+    if (ui && SAR_UI_HAS(ui, SarUiApi, popup) && ui->popup) {
+        SarUiPage page = {.size = sizeof page, .layout = SAR_UI_LAYOUT_CONTENT, .id = PAGE, .title = "Invite friends",
+                          .build = picker_build, .present = SAR_UI_PRESENT_POPUP,
+                          .subtitle = "Friends in the game first"};
+        g_picker = ui->page(ui->ctx, &page) != 0;
+    }
+    int filtered = g_api->size >= offsetof(SarPluginApi, input_filter) + sizeof g_api->input_filter && g_api->input_filter &&
+                   g_api->input_filter(filter, NULL);
+    g_mode = filtered ? MODE_HOLD : ui && SAR_UI_HAS(ui, SarUiApi, ask) && ui->ask ? MODE_ASK : MODE_NONE;
+    plat_unlock(&g_lock);
+    sfmp_log("invite: %s; %s", g_picker ? "INVITE FRIENDS opens the friends picker" : "no picker on this runtime (every friend is invited)",
+             g_mode == MODE_HOLD ? "an invitation is accepted by holding A" : g_mode == MODE_ASK ? "an invitation is answered in the menu"
+                                                                                               : "an invitation is taken at once");
+}
