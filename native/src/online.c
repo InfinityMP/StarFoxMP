@@ -447,6 +447,13 @@ static void state_frame(SarCpu *c, uint64_t frame, void *user) {
     o += snprintf(line + o, sizeof line - o, "; mm: lobby1 %#llx server %#llx/%#x joinable %u/%u",
                   (unsigned long long)rd64(p + 0x19638), (unsigned long long)rd64(p + 0x19ee8), rd32(p + 0x19ef0),
                   rd8(p + 0x196d0), rd8(p + 0x196d1));
+    {   // "I am a backfilling player" (vonline.platform.nn.cpp:2852) is lobby1+0x78 < my seq there (lobby1+0xa8)
+        uint64_t lobby1 = rd64(p + 0x19638);
+        if (guest_ok(lobby1))
+            o += snprintf(line + o, sizeof line - o, " seq %d +0x70 %#llx +0x78 %#llx +0x80 %#llx", (int)rd32(lobby1 + 0xa8),
+                          (unsigned long long)rd64(lobby1 + 0x70), (unsigned long long)rd64(lobby1 + 0x78),
+                          (unsigned long long)rd64(lobby1 + 0x80));
+    }
     uint64_t on = rd64(p + 0x10);
     if (guest_ok(on)) {
         o += snprintf(line + o, sizeof line - o, "; online pending %u primary %u", rd8(on + 0x60), rd32(on + 0x154));
@@ -501,6 +508,28 @@ static void ov_cvar_get(SarCpu *c) {
         *(uint8_t *)(uintptr_t)out = 1;
     }
     ret_x(c, r);
+}
+
+// The netgameflow's "is the match over" callback (FUN_710f544500, game 2.0.0: an entity of results_menu.vscript is
+// alive; the flow object's +0x30, called through that pointer only, so it needs no build-time hook). The flow keeps
+// the matchmaking lobby (slot 1) only while the party lobby's data "matchmaking" is set or this callback answers
+// true; otherwise it logs "Leaving the matchmaking lobby, because matchmaking is not active." and leaves, the frame
+// after the match is assigned. The nn platform has no lobby data at all (its table has no +0x2e0/+0x2e8 set/get, nor
+// the member data +0x2f0/+0x2f8), so with net.use_netgameflow on, that data is never set. On this platform the
+// callback's other uses only guard lobby data writes, which do nothing. The mod answers true while the platform holds
+// a matchmaking lobby: the scripts (net_manager.vscript) leave it themselves, as they do with the flow off.
+#define FLOW_IN_RESULTS_ADDR 0x710f544500ull
+static void ov_flow_in_results(SarCpu *c) {
+    uint64_t r = g_api->call_original(c);
+    uint64_t p = atomic_load(&g_platform);
+    int keep = !(r & 1) && p && rd64(p + 0x19638);
+    static int last = -1;
+    if (keep != last) {
+        last = keep;
+        sfmp_log("online: netgameflow asks if the match is over: %s", keep ? "the matchmaking lobby is kept (answered true)"
+                                                                         : "the game's own answer");
+    }
+    ret_x(c, keep ? 1 : r);
 }
 
 void online_hook_game_log(void) {
@@ -652,6 +681,10 @@ int online_install(void) {
         int hooked = g_api->is_hooked ? g_api->is_hooked(CVAR_GET_ADDR) : -1;
         sfmp_log("online: the game's cvar read %s%s", ok ? "overridden" : "not overridden",
                  hooked == 0 ? " (but not a build-time hook in this build: rebuild with the mod's hooks.txt)" : "");
+    }
+    if (g_api->override_address) {
+        int ok = g_api->override_address(FLOW_IN_RESULTS_ADDR, ov_flow_in_results);
+        sfmp_log("online: the netgameflow's match-over callback %s", ok ? "overridden" : "not overridden");
     }
     if (g_cfg.verbose) {
         online_hook_game_log();
