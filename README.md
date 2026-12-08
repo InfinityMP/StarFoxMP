@@ -8,9 +8,16 @@ Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github
 
 > [!WARNING]
 > **Early development.** Two games can meet in an online match on a local development server
-> (`tools/dev/loopback.ps1`), and the mod's page in SpaceAnimalsRecomp's menu has the server browser, debug mode,
-> bug report, updates and the community invitation. There is no public server yet; releases are on the
+> (`tools/dev/loopback.ps1`), and the mod's ONLINE tab in SpaceAnimalsRecomp's menu walks you through getting
+> connected and has the server browser, your profile, friends, debug mode, bug report, updates and the community
+> invitation. There is no public server yet; releases are on the
 > [Releases](https://github.com/InfinityMP/StarFoxMP/releases) page.
+
+> [!IMPORTANT]
+> **Use SpaceAnimalsRecomp 1.2.1 or newer from [its releases](https://github.com/anarqz/SpaceAnimalsRecomp/releases/latest).**
+> That build carries the plugin and menu features StarFoxMP needs (hold to accept, the friends shortcut, two-column
+> pages) until they are part of the official SpaceAnimalsRecomp. Coming from the official 1.2.0, install it once by
+> hand: a 1.2.0 launcher only looks for updates in the official repository.
 
 > [!NOTE]
 > StarFoxMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it
