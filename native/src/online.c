@@ -63,13 +63,17 @@ static int load_ca(const char *path) {
 }
 
 // ---- the account -------------------------------------------------------------------------------------------------
-// FNV-1a 64 of "starfoxmp-user/<lowercase name>": stable per name, never 0. The lobby derives the same id from the
-// ticket's name, so friends see one id.
+// FNV-1a 64 of "starfoxmp-user/<lowercase name>": stable per name, never 0. The name is the gamertag when the account
+// has one, else the display name. The lobby derives the same id from the seat ticket's name, which is the gamertag
+// (MKWMP rust/lobby social.rs starfox_account_id): the game's host asks the lobby for each peer's id once it reached
+// the peer (UserService/QueryUserExternalIds), and the answer has to be the id the peer's own game goes by.
 static uint64_t account_id(void) {
+    char tag[64];
+    const char *name = seat_gamertag(tag, sizeof tag) ? tag : g_cfg.name[0] ? g_cfg.name : "player";
     uint64_t h = 0xcbf29ce484222325ull;
     const char *prefix = "starfoxmp-user/";
     for (const char *p = prefix; *p; p++) h = (h ^ (uint8_t)*p) * 0x100000001b3ull;
-    for (const char *p = g_cfg.name[0] ? g_cfg.name : "player"; *p; p++)
+    for (const char *p = name; *p; p++)
         h = (h ^ (uint8_t)(*p >= 'A' && *p <= 'Z' ? *p + 32 : *p)) * 0x100000001b3ull;
     return h ? h : 1;
 }

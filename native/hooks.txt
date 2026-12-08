@@ -49,3 +49,7 @@ sdk 0x17c90
 # nn::os::SwitchToFiber: the mod answers SwitchToFiber(0) (fiber.c). nn::async calls it from inside the sdk; the
 # runtime's own hooks file lists it too.
 sdk _ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE
+
+# The game flow's action (FUN_710f839e50, game 2.0.0; the script's net.game_flow_act: START PRIVATE GAME, START
+# MATCHMAKING): listed for the debug log of each action (ov_flow_act, so far only in the combo5-lobby build's online.c).
+main 0xb839e50

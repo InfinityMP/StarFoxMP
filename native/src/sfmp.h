@@ -94,6 +94,7 @@ int seat_start(void);              // seat.c: the gamertag's account and seat (0
 int seat_ticket_wait(int ms);      // 1 once the seat's ticket is in g_cfg.ticket; 0 at once without a seat server
 void seat_stop(void);
 int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap);   // 1 once seated
+int seat_gamertag(char *out, size_t cap);   // 1 and the gamertag when the account has one (a seat server and pin_name)
 // invite.c: game invitations between friends through the seat server
 #define INVITE_DATA_MAX 0x100
 int invite_start(void);

@@ -177,6 +177,19 @@ int seat_start(void) {
     return g_thread != NULL;
 }
 
+// The gamertag the account is known by (1), or none (0: no seat server, or no valid pin_name). Read from the settings
+// until the seat is started, so the answer is the same before and after seat_start.
+int seat_gamertag(char *out, size_t cap) {
+    char seat[256], base[256], name[SEATAPI_NAME_MAX + 1];
+    if (cap) out[0] = 0;
+    if (g_thread) { snprintf(out, cap, "%s", g_name); return 1; }
+    if (!setting("seat", "SFMP_SEAT", seat, sizeof seat) || !seatapi_base(seat, base, sizeof base)) return 0;
+    setting("pin_name", "SFMP_PIN_NAME", name, sizeof name);
+    if (!seatapi_name_ok(name)) return 0;
+    snprintf(out, cap, "%s", name);
+    return 1;
+}
+
 // The game's sign-in asks for the account's token: with a seat server, it waits (up to ms) for the seat's ticket.
 int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap) {
     if (!atomic_load(&g_ready) || !g_name[0] || !g_pin[0]) return 0;

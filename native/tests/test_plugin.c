@@ -725,7 +725,42 @@ static void test_online_mode(void) {
     memset(&c, 0, sizeof c);
     c.x[0] = (uint64_t)(uintptr_t)&nsa;
     id(&c);
-    CHECK(nsa != 0);
+    CHECK(nsa == 0x3b46145ffae14f4bull);   // FNV-1a 64 of "starfoxmp-user/fox": the display name, without a gamertag
+    // with a gamertag (a seat server and pin_name) the id is the gamertag's, as the lobby derives it from the seat
+    // ticket's name (MKWMP rust/lobby tests/flow.rs has the same number); case does not count
+#ifdef _WIN32
+    _putenv("SFMP_SEAT=http://127.0.0.1:1");
+    _putenv("SFMP_PIN_NAME=FoxMcCloud");
+#else
+    setenv("SFMP_SEAT", "http://127.0.0.1:1", 1);
+    setenv("SFMP_PIN_NAME", "FoxMcCloud", 1);
+#endif
+    c.x[0] = (uint64_t)(uintptr_t)&nsa;
+    id(&c);
+    CHECK(nsa == 0xb89b99e915e955f8ull);
+#ifdef _WIN32
+    _putenv("SFMP_PIN_NAME=FOXMCCLOUD");
+#else
+    setenv("SFMP_PIN_NAME", "FOXMCCLOUD", 1);
+#endif
+    c.x[0] = (uint64_t)(uintptr_t)&nsa;
+    id(&c);
+    CHECK(nsa == 0xb89b99e915e955f8ull);
+#ifdef _WIN32
+    _putenv("SFMP_PIN_NAME=x");            // no gamertag: the display name again
+#else
+    setenv("SFMP_PIN_NAME", "x", 1);
+#endif
+    c.x[0] = (uint64_t)(uintptr_t)&nsa;
+    id(&c);
+    CHECK(nsa == 0x3b46145ffae14f4bull);
+#ifdef _WIN32
+    _putenv("SFMP_SEAT=");
+    _putenv("SFMP_PIN_NAME=");
+#else
+    unsetenv("SFMP_SEAT");
+    unsetenv("SFMP_PIN_NAME");
+#endif
     SarGuestFn tok = find("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE");
     char tbuf[128] = {0};
     uint64_t tlen = 0;
