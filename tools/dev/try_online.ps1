@@ -7,6 +7,7 @@ param(
     [string]$Exe = "recomp_main_combo3.exe",
     [int]$Instance = 1,
     [int]$Settle = 45,
+    [string]$PinName = "",
     [switch]$NoBuild
 )
 $repo = Resolve-Path "$PSScriptRoot/../.."
@@ -22,6 +23,13 @@ $log = "$data/recomp_run-$Instance.log"
 $env:RECOMP_MODS = 'starfoxmp'; $env:RECOMP_INSTANCE = "$Instance"; $env:SFMP_PLAYER = "$Instance"
 $env:SFMP_NAME = @('Fox', 'Falco', 'Peppy', 'Slippy')[($Instance - 1) % 4]; $env:SFMP_MODE = 'online'
 $env:SFMP_SERVER = '127.0.0.1:8905'; $env:SFMP_AUTOPILOT = '1'; $env:SFMP_VERBOSE = '1'
+# The dev accounts (gamertag + PIN on the dev seat server; the PIN is in the mod's settings once registered), friends
+# of each other: instance 1 FoxMcCloud, 2 FalcoLombardi... (-PinName for another; an SFMP_SEAT in the environment wins).
+$devTags = @('FoxMcCloud', 'FalcoLombardi', 'PeppyHare', 'SlippyToad')
+if (-not $env:SFMP_SEAT) { $env:SFMP_SEAT = 'http://127.0.0.1:7000' }
+$env:SFMP_CONSENT18 = '1'
+$pinName = if ($PinName) { $PinName } else { $devTags[($Instance - 1) % 4] }
+$env:SFMP_PIN_NAME = $pinName
 $args2 = @('--log', $log, '--window', 'windowed')
 if ($Instance -gt 1) { $args2 = @('--instance', "$Instance") + $args2 }
 $lobbyMark = (Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
