@@ -18,9 +18,14 @@
 #include "online/account.h"
 #include "online/bugreport.h"
 #include "online/core.h"
+#include "online/friends.h"
 #include "online/providers.h"
 #include "online/servers.h"
 #include "online/update.h"
+#include "ui_online.h"
+
+#include "plat.h"
+#include "seatapi.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -48,6 +53,8 @@ static int host_set(void *ctx, const char *key, const char *value) {
     return g_api->setting_set && g_api->setting_set(key, value ? value : "");   // (the core's NULL: the key removed)
 }
 
+static void host_invalidate(void *ctx) { (void)ctx; ui_invalidate(); }
+
 // ---- who runs the servers (online/providers.h). One today; another network would be a second line. The directory
 // its servers are listed by is not decided yet: none, and the player (or a release) names one in `beholder`.
 static const OnlineProvider kProviders[] = {
@@ -74,6 +81,36 @@ static void account_changed(void) {
     if (atomic_exchange(&seen, s.acct.seq) == s.acct.seq || account_failed(s.acct.result)) return;
     if (s.acct.op == ACCOUNT_OP_CHECK || s.acct.op == ACCOUNT_OP_CONSENT || s.acct.op == ACCOUNT_OP_NONE) return;
     online_core_post(job_seat_apply, NULL);
+}
+// After every change of the core's state: the menu's sidebar follows the setup, and the friends service the account.
+static void online_changed(void) {
+    static atomic_uint seen;
+    static atomic_int was = -2;
+    OnlineSnapshot s;
+    online_core_snapshot(&s);
+    int step = ui_online_step();
+    if (atomic_exchange(&seen, s.acct.seq) != s.acct.seq || atomic_exchange(&was, step) != step) friends_wake();
+    ui_nav_sync();
+}
+
+// ---- friends (online/friends.h): one list for the friends drawer and the invitation picker (invite.c), which the
+// service keeps current while the list is the account's the game plays with.
+void invite_friends_set(const SeatApiFriends *f);   // invite.c: the friends, as the server lists them
+static void friends_changed(void) {
+    static FriendsView v;                       // the service's thread or the worker: one at a time
+    static PlatLock one = PLAT_LOCK_INIT;
+    static const SeatApiFriends none;
+    char mine[SEATAPI_NAME_MAX + 1];
+    plat_lock(&one);
+    friends_view(&v);
+    static int had;                             // a list that went (signed out, another account) empties the picker's
+    if (v.loaded || had) invite_friends_set(v.loaded ? &v.list : &none);
+    had = v.loaded;
+    invite_friends_served(v.loaded && (!seat_gamertag(mine, sizeof mine) || !strcmp(mine, v.name)));
+    ui_friends_changed();                       // what is worth a toast
+    plat_unlock(&one);
+    ui_nav_sync();                              // the requests waiting: the badge
+    ui_invalidate();
 }
 
 // ---- server browser
@@ -136,6 +173,7 @@ void features_start(void) {
     host.log = host_log;
     host.setting_get = host_get;
     host.setting_set = host_set;
+    host.invalidate = host_invalidate;
     online_core_set_server_key("seat");   // `server` is the lobby's host here: the account's server is `seat`
     providers_set(kProviders, (int)(sizeof kProviders / sizeof kProviders[0]));
     g_core = online_core_start(&host);
@@ -144,8 +182,13 @@ void features_start(void) {
     servers_set_dir(g_api->mod_dir);
     servers_on_selected = server_selected;
     online_core_on_change(account_changed);
+    online_core_on_change(online_changed);
     providers_load();
     account_sync();
+    if (g_core) {
+        friends_on_changed(friends_changed);
+        friends_start();   // signs in only with an account and the consent; stopped by the core's stop
+    }
     if (g_cfg.mode == SFMP_ONLINE && g_cfg.server_auto && g_core) {
         online_core_on_change(servers_changed);
         servers_refresh();

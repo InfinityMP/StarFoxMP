@@ -49,6 +49,8 @@ static unsigned char g_in[INVITE_QUEUE][INVITE_DATA_MAX];
 static size_t g_in_len[INVITE_QUEUE];
 static int g_in_n;
 static atomic_int g_stop, g_wake;
+static atomic_int g_running;   // the thread that sends runs
+static atomic_int g_served;    // the friends service keeps g_friends current: the thread does not read the list itself
 static PlatThread *g_thread;
 
 static void lock(void) { while (atomic_flag_test_and_set_explicit(&g_lock, memory_order_acquire)) {} }
@@ -89,7 +91,9 @@ static int friend_before(const InviteFriend *a, const InviteFriend *b) {
 // The seat server's friends as the picker lists them: those in the game first, then online, then offline, each group
 // by name. Who was already sent this invitation keeps that mark.
 void invite_friends_set(const SeatApiFriends *f) {
-    static InviteFriend next[SEATAPI_FRIENDS_MAX];   // only the invite thread (and the tests) come here
+    static InviteFriend next[SEATAPI_FRIENDS_MAX];
+    static atomic_flag one = ATOMIC_FLAG_INIT;       // the invite thread, the friends service's, the tests
+    while (atomic_flag_test_and_set_explicit(&one, memory_order_acquire)) {}
     int n = 0;
     for (int i = 0; i < f->nfriends && n < SEATAPI_FRIENDS_MAX; i++) {
         InviteFriend x = {.state = (uint8_t)rank(f->friends[i].state)};
@@ -106,6 +110,18 @@ void invite_friends_set(const SeatApiFriends *f) {
     g_nfriends = n;
     g_friends_status = INVITE_FRIENDS_READY;
     unlock();
+    atomic_flag_clear_explicit(&one, memory_order_release);
+}
+
+void invite_friends_served(int on) { atomic_store(&g_served, on); }
+
+// The friends drawer's Invite: an invitation of the game is held (INVITE FRIENDS, in a private match's lobby) and the
+// thread that sends it runs.
+int invite_held(void) {
+    lock();
+    int held = g_out_len != 0;
+    unlock();
+    return held && atomic_load(&g_running);
 }
 
 int invite_friends(InviteFriend *out, int cap, int *status) {
@@ -322,7 +338,7 @@ static void invite_thread(void *arg) {
             }
             snprintf(token, sizeof token, "%s", p.token);
         }
-        if (friends_wanted()) {   // the picker is open: who is in the game now
+        if (friends_wanted() && !atomic_load(&g_served)) {   // the picker is open and nobody keeps the list: who is in the game now
             SeatApiResult r = seatapi_friends(base, token, &friends);
             if (r.status == 200) {
                 invite_friends_set(&friends);
@@ -356,12 +372,14 @@ static void invite_thread(void *arg) {
 int invite_start(void) {
     atomic_store(&g_stop, 0);
     g_thread = plat_thread_new(invite_thread, NULL);
+    atomic_store(&g_running, g_thread != NULL);
     return g_thread != NULL;
 }
 
 void invite_stop(void) {
     atomic_store(&g_stop, 1);
     if (g_thread) { plat_thread_join(g_thread); g_thread = NULL; }
+    atomic_store(&g_running, 0);
 }
 
 // The tests': everything forgotten.
@@ -372,4 +390,5 @@ void invite_reset(void) {
     g_friends_status = INVITE_FRIENDS_NONE;
     g_friends_wanted = 0;
     unlock();
+    atomic_store(&g_served, 0);
 }

@@ -3,19 +3,22 @@
 //   The friends picker   INVITE FRIENDS in the game's lobby opens a centred popup (a POPUP page of the runtime's "ui"
 //                        extension) listing the player's friends, those in the game first, then online, then offline.
 //                        Pressing a friend sends them the invitation; Done, Back or a click outside closes it.
-//   The notification     an invitation that arrives shows at the top right (a toast) with who invites and "Hold A to
-//                        accept": the button must stay down for about a second, a bar and a ring filling meanwhile,
-//                        and only then does the game get the invitation. B declines; after 20 s it goes by itself.
-//                        The pad is read in the runtime's input_filter; while the notification shows, A and B are
-//                        the notification's and the game does not see them (a button already down when it appears
-//                        stays the game's until released, so nobody accepts by accident).
+//   The notification     an invitation that arrives shows at the top right (a toast) with who invites: the OK button
+//                        held for about a second accepts it, a ring filling meanwhile, and only then does the game
+//                        get the invitation. Back declines; after 20 s it goes by itself. The runtime's toast does
+//                        all of it (SarUiToast.hold_button, dismiss_button: it takes the two buttons from the game
+//                        while the card shows, draws their glyphs and the ring, and calls the mod back).
 //
-// The ring is a texture of the mod's (the button's letter in a ring that fills clockwise), given as the toast's icon.
-// On a runtime without input_filter the toast asks to open the menu, where a question (Accept / Decline) waits; on
-// one without the "ui" extension the runtime's notice line says the same as the toast.
+// A runtime from before those toasts: the pad is read in the runtime's input_filter; while the notification shows, A
+// and B are the notification's and the game does not see them (a button already down when it appears stays the game's
+// until released, so nobody accepts by accident), and the toast says "Hold A to accept" with a bar and, as its icon, a
+// texture of the mod's (the button's letter in a ring that fills clockwise). Without input_filter the toast asks to
+// open the menu, where a question (Accept / Decline) waits; without the "ui" extension the runtime's notice line says
+// the same as the toast.
 #include "sfmp.h"
 
 #include "sar_ui.h"
+#include "ui_online.h"
 #include "ui_text.h"
 
 #include "plat.h"
@@ -28,7 +31,7 @@
 #define ASK "invite"
 
 enum { SHOW_MS = 20000, ASK_MS = 60000, RING = 64, RING_STEPS = 24, CELLS = 12 };
-enum { MODE_NONE, MODE_HOLD, MODE_ASK };
+enum { MODE_NONE, MODE_HOLD, MODE_ASK, MODE_RING };   // RING: the runtime's toast takes the answer; HOLD: the mod's own
 
 static const SarUiApi *g_ui;
 static int g_mode, g_picker;
@@ -39,6 +42,7 @@ static struct {
     uint64_t shown;
     InviteHold hold;
     int step;          // 0..RING_STEPS of the hold, as last drawn
+    uintptr_t gen;     // which notification this is: what a toast of an earlier one calls back is not about it
 } g_n;
 static int g_swallow;  // the hold ended with the buttons down: they stay the notification's until released
 static unsigned g_frame;
@@ -120,9 +124,22 @@ static void ring_show(const SarUiApi *ui) {
     else ui->texture_update(ui->ctx, g_ring_tex, g_ring, RING * 4);
 }
 
+static void ring_pressed(void *user);
+static void ring_gone(void *user);
+
 static void show(uint64_t now) {
     const SarUiApi *ui = g_ui;
     char title[128], text[256], bar[CELLS + 1];
+    if (g_mode == MODE_RING && ui) {   // the runtime's: its glyphs, its words, its ring
+        sfmp_trf(NULL, title, sizeof title, K("sfmp.invite.from", "{name} invites you"), "name", who(), NULL);
+        SarUiToast t = {.size = sizeof t, .tone = SAR_UI_TONE_INFO, .id = TOAST, .title = title,
+                        .text = sfmp_tr(NULL, K("sfmp.invite.join_now", "Join their game now?")),
+                        .icon = {.kind = SAR_UI_ICON_AVATAR, .name = g_n.from}, .seconds = (float)SHOW_MS / 1000,
+                        .activate = ring_pressed, .user = (void *)g_n.gen, .hold_button = SAR_UI_BUTTON_A,
+                        .hold_seconds = (float)INVITE_HOLD_FRAMES / 60, .dismiss_button = SAR_UI_BUTTON_B, .dismissed = ring_gone};
+        ui->toast(ui->ctx, &t);
+        return;
+    }
     int cells = g_n.step * CELLS / RING_STEPS;
     for (int i = 0; i < CELLS; i++) bar[i] = i < cells ? '#' : '-';
     bar[CELLS] = 0;
@@ -159,7 +176,7 @@ static void finish(int how, int from_answer) {
             SarUiToast t = {.size = sizeof t, .tone = SAR_UI_TONE_OK, .id = TOAST, .title = line,
                             .text = sfmp_tr(NULL, K("sfmp.invite.taken", "The game takes the invitation.")), .seconds = 4};
             ui->toast(ui->ctx, &t);
-        } else if (ui->remove) {
+        } else if (ui->remove && !(g_mode == MODE_RING && from_answer)) {   // (a toast that called back is gone already)
             ui->remove(ui->ctx, SAR_UI_TOAST, TOAST);
         }
         if (g_mode == MODE_ASK && !from_answer && ui->remove) ui->remove(ui->ctx, SAR_UI_ASK, ASK);
@@ -175,14 +192,30 @@ static void asked(void *user, const char *id, int32_t answer) {
     plat_unlock(&g_lock);
 }
 
+// The runtime's toast was held to the end (the host's thread): accepted.
+static void ring_pressed(void *user) {
+    plat_lock(&g_lock);
+    if (g_n.active && g_mode == MODE_RING && (uintptr_t)user == g_n.gen) finish(1, 1);
+    plat_unlock(&g_lock);
+}
+// It went without that: dismissed with Back, or its time ran out.
+static void ring_gone(void *user) {
+    plat_lock(&g_lock);
+    if (g_n.active && g_mode == MODE_RING && (uintptr_t)user == g_n.gen) finish(plat_ms() - g_n.shown + 500 >= SHOW_MS ? -1 : 0, 1);
+    plat_unlock(&g_lock);
+}
+
 static void tick(uint64_t now) {
     if (g_mode == MODE_NONE) return;
     if (g_n.active) {
-        if (now - g_n.shown >= (uint64_t)(g_mode == MODE_HOLD ? SHOW_MS : ASK_MS)) finish(-1, 0);
+        // (RING: the toast's own time ends it; should the runtime never say so, this does a little later)
+        uint64_t life = g_mode == MODE_HOLD ? SHOW_MS : g_mode == MODE_RING ? SHOW_MS + 3000 : ASK_MS;
+        if (now - g_n.shown >= life) finish(-1, 0);
         return;
     }
     if (!invite_incoming(g_n.from, sizeof g_n.from)) return;
     g_n.active = 1;
+    g_n.gen++;
     g_n.shown = now;
     g_n.hold = (InviteHold){0};
     g_n.step = 0;
@@ -268,7 +301,7 @@ static void picker_build(const SarUiBuilder *b, void *user) {
         b->busy(b, T(K("sfmp.invite.asking", "Asking who is around...")));
     }
     if (n || status == INVITE_FRIENDS_READY) {
-        b->list_begin(b, "invite.friends", T(K("sfmp.invite.no_friends", "No friends yet: add them by gamertag under StarFoxMP > Online.")));
+        b->list_begin(b, "invite.friends", T(K("sfmp.invite.no_friends", "No friends yet: add them by gamertag in Friends (Y in the menu).")));
         for (int i = 0; i < n; i++) {
             const InviteFriend *f = &list[i];
             char id[INVITE_NAME_MAX + 4];
@@ -335,11 +368,14 @@ void invite_ui_start(void) {
                           .subtitle = subtitle.en, .subtitle_key = subtitle.key};
         g_picker = ui->page(ui->ctx, &page) != 0;
     }
-    int filtered = g_api->size >= offsetof(SarPluginApi, input_filter) + sizeof g_api->input_filter && g_api->input_filter &&
+    // the runtime's own toast to answer during play, where it has one; else the pad's filter and the mod's bar
+    int ring = ui && ui_toast_holds(ui, 1);
+    int filtered = !ring && g_api->size >= offsetof(SarPluginApi, input_filter) + sizeof g_api->input_filter && g_api->input_filter &&
                    g_api->input_filter(filter, NULL);
-    g_mode = filtered ? MODE_HOLD : ui && SAR_UI_HAS(ui, SarUiApi, ask) && ui->ask ? MODE_ASK : MODE_NONE;
+    g_mode = ring ? MODE_RING : filtered ? MODE_HOLD : ui && SAR_UI_HAS(ui, SarUiApi, ask) && ui->ask ? MODE_ASK : MODE_NONE;
     plat_unlock(&g_lock);
     sfmp_log("invite: %s; %s", g_picker ? "INVITE FRIENDS opens the friends picker" : "no picker on this runtime (every friend is invited)",
-             g_mode == MODE_HOLD ? "an invitation is accepted by holding A" : g_mode == MODE_ASK ? "an invitation is answered in the menu"
+             g_mode == MODE_RING ? "an invitation is accepted by holding OK on its notification"
+             : g_mode == MODE_HOLD ? "an invitation is accepted by holding A" : g_mode == MODE_ASK ? "an invitation is answered in the menu"
                                                                                                : "an invitation is taken at once");
 }

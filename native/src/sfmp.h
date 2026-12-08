@@ -147,8 +147,6 @@ int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin
 int seat_gamertag(char *out, size_t cap);   // 1 and the gamertag when the account has one (a seat server and pin_name)
 enum { SEAT_NONE, SEAT_WAITING, SEAT_SEATED, SEAT_REFUSED };
 int seat_status(char *base, size_t bcap, char *name, size_t ncap);   // SEAT_*, with the seat server and the gamertag
-int seat_friend_add(const char *name);             // 1: the gamertag is asked (or its request accepted) right away
-int seat_friend_result(char *out, size_t cap);     // 1 and how the last friend request went
 // invite.c: game invitations between friends through the seat server
 #define INVITE_DATA_MAX 0x100
 int invite_start(void);
@@ -164,6 +162,8 @@ typedef struct InviteFriend {
 void invite_begin(const void *data, size_t len);     // the game's invitation app data: held, and the picker opens
 int invite_friends(InviteFriend *out, int cap, int *status);   // the picker's list (in the game first); its count
 int invite_send_to(const char *name);                // the held invitation goes to this friend; 0: no such friend
+int invite_held(void);                               // 1: the game handed an invitation over and it can be sent
+void invite_friends_served(int on);                  // 1: the friends service keeps that list current (features.c)
 int invite_incoming(char *from, size_t cap);         // 1 and who sent the oldest invitation waiting for an answer
 void invite_answer(int accept);                      // that one: to the game (invite_pending), or dropped
 int invite_pending(void);                            // an accepted invitation waits for the game

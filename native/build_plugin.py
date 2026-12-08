@@ -47,7 +47,7 @@ RUNTIME_NAME = "SpaceAnimalsRecomp"
 PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo="InfinityMP/starfoxmp", env="SFMP",
                                   runtime=RUNTIME_NAME)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
-           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "i18n.c", "core_host.c"]
+           "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "ui_friends.c", "i18n.c", "core_host.c"]
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 INCLUDE = ["-I", str(modcore.SRC)]

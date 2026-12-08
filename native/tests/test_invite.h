@@ -29,8 +29,12 @@ static int fi_popup(void *ctx, const char *id) {
     else g_popup_closed++;
     return 1;
 }
+static int g_holds_want;   // the next invite_runtime is one whose toasts are answered during play
 static int fi_toast(void *ctx, const SarUiToast *t) {
     (void)ctx;
+    int asked;
+    if (toast_asked(t, &asked)) return asked;
+    toast_keep(t);
     g_toasts++;
     snprintf(g_toast_title, sizeof g_toast_title, "%s", t->title);
     snprintf(g_toast_text, sizeof g_toast_text, "%s", t->text);
@@ -39,7 +43,8 @@ static int fi_toast(void *ctx, const SarUiToast *t) {
     return t->id && !strcmp(t->id, "invite");
 }
 static int fi_remove(void *ctx, uint32_t kind, const char *id) {
-    (void)ctx; (void)id;
+    (void)ctx;
+    if (id && !strcmp(id, "sfmp.probe")) return 1;   // the mod's question about the toasts, taken back
     g_toast_removed += kind == SAR_UI_TOAST;
     g_ask_removed += kind == SAR_UI_ASK;
     return 1;
@@ -58,6 +63,7 @@ static int fi_texture_update(void *ctx, uint32_t tex, const uint8_t *rgba, int r
 // A runtime with the picker's popup, toasts, textures and the pad's filter; the mod's invitation screens started on it.
 static void invite_runtime(int popup, int filter, int ui) {
     ui_reset();
+    g_holds = g_holds_want;
     g_ui_on = ui;
     g_ui_fake.page = fi_page; g_ui_fake.toast = fi_toast; g_ui_fake.remove = fi_remove; g_ui_fake.popup = fi_popup;
     g_ui_fake.texture_create = fi_texture_create; g_ui_fake.texture_update = fi_texture_update;
@@ -248,6 +254,35 @@ static void test_invite_ui(void) {
     CHECK(invite_incoming(from, sizeof from) && g_toast_removed == 1);
     invite_ui_tick(now + 20000);
     CHECK(!invite_incoming(from, sizeof from) && !invite_pending() && g_toast_removed == 2);
+
+    // a runtime whose toasts are answered during play: its ring and its buttons; the mod filters no pad, draws no bar
+    g_holds_want = 1;
+    invite_runtime(1, 1, 1);
+    g_holds_want = 0;
+    CHECK(g_pad_fn == NULL && invite_ui_can_ask());
+    invite_deliver("FoxMcCloud", data, 4);
+    invite_ui_tick(now);
+    CHECK(g_toasts == 1 && strstr(g_toast_title, "FoxMcCloud invites you") != NULL && strstr(g_toast_text, "Hold A") == NULL);
+    CHECK(g_tex_made == 0 && g_toast_seconds > 19 && g_toast_seconds < 21 && !invite_pending());
+    CHECK(g_toast_hold == SAR_UI_BUTTON_A && g_toast_dismiss == SAR_UI_BUTTON_B && g_toast_hold_cb != NULL && g_toast_gone_cb != NULL);
+    if (g_toast_hold_cb) g_toast_hold_cb(g_toast_user);                  // held to the end: the game gets it
+    CHECK(invite_pending() && invite_pop(out, sizeof out) == 4 && strstr(g_toast_title, "Joining FoxMcCloud") != NULL);
+    invite_deliver("Falco", data, 2);
+    invite_ui_tick(now);
+    CHECK(strstr(g_toast_title, "Falco") != NULL);
+    void *falco = g_toast_user;
+    if (g_toast_gone_cb) g_toast_gone_cb(falco);                         // Back: declined, and nothing of the mod's to remove
+    CHECK(!invite_pending() && !invite_incoming(from, sizeof from) && g_toast_removed == 0);
+    invite_deliver("Slippy", data, 3);
+    invite_ui_tick(now);
+    if (g_toast_gone_cb) g_toast_gone_cb(falco);                         // an earlier toast's word is not about this one
+    CHECK(invite_incoming(from, sizeof from) && !strcmp(from, "Slippy"));
+    if (g_toast_hold_cb) g_toast_hold_cb(g_toast_user);
+    CHECK(invite_pending() && invite_pop(out, sizeof out) == 3);
+    invite_deliver("Peppy", data, 4);                                    // the runtime never says: it still ends
+    invite_ui_tick(now);
+    invite_ui_tick(now + 24000);
+    CHECK(!invite_incoming(from, sizeof from) && !invite_pending());
 
     // a runtime without input_filter: the toast points at the menu, where a question takes the answer
     invite_runtime(1, 0, 1);

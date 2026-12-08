@@ -24,7 +24,6 @@
 #include "seatapi.h"
 #include "plat.h"
 
-#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,15 +40,7 @@ static atomic_int g_taken;      // the game asked for its token (seat_ticket_wai
 static atomic_int g_invites;    // invite.c's thread was started
 static char g_session_id[80], g_session_key[160];
 static atomic_int g_ended;      // the thread gave up (the server refused the gamertag or its PIN)
-static atomic_int g_wake;       // seat_friend_add: friend_add is read again now
-static PlatLock g_friend_lock = PLAT_LOCK_INIT;
-static char g_friend_line[200]; // how the last friend request went, for the page (ui.c)
 
-static void friend_line(const char *line) {
-    plat_lock(&g_friend_lock);
-    snprintf(g_friend_line, sizeof g_friend_line, "%s", line);
-    plat_unlock(&g_friend_lock);
-}
 
 static int setting(const char *key, const char *env, char *out, size_t cap) {
     out[0] = 0;
@@ -58,18 +49,8 @@ static int setting(const char *key, const char *env, char *out, size_t cap) {
     if (e && *e) { snprintf(out, cap, "%s", e); return 1; }
     return 0;
 }
-// How the last friend request went, in the player's language: K("sfmp.key", "English {name}"), pairs, NULL.
-static void friend_say(const char *key, const char *en, ...) __attribute__((sentinel));
-static void friend_say(const char *key, const char *en, ...) {
-    char line[200];
-    va_list ap;
-    va_start(ap, en);
-    sfmp_trfv(NULL, line, sizeof line, key, en, ap);
-    va_end(ap);
-    friend_line(line);
-}
 static void sleep_unless_stopped(uint32_t ms) {
-    for (uint32_t t = 0; t < ms && !atomic_load(&g_stop) && !atomic_load(&g_wake); t += 100) plat_sleep_ms(100);
+    for (uint32_t t = 0; t < ms && !atomic_load(&g_stop); t += 100) plat_sleep_ms(100);
 }
 
 // A new gamertag: the server makes its PIN, kept in the settings (the player's proof of the name).
@@ -106,10 +87,7 @@ static void add_friends(void) {
     memset(&p, 0, sizeof p);
     SeatApiResult r = seatapi_sign_in(g_base, g_name, g_pin, &p);
     if (r.status / 100 != 2) {
-        sfmp_log("seat: friends: sign-in refused (%d %s)", r.status, r.code);
-        friend_say(K("sfmp.seat.friends_sign_in", "StarFoxMP: the seat server did not take the sign-in for friends; it is asked again "
-                                                  "in a minute"),
-                   NULL);
+        sfmp_log("seat: friends: sign-in refused (%d %s); asked again in a minute", r.status, r.code);
         return;
     }
     if (p.privacy_known && !p.privacy_accepted) {
@@ -117,7 +95,6 @@ static void add_friends(void) {
             static const SfmpText need = {K("sfmp.seat.friends_privacy", "StarFoxMP: friends need the server's privacy policy accepted "
                                                                          "(consent18 = 1 in the mod's settings)")};
             sfmp_notice(10, need.key, need.en, NULL);
-            friend_say(need.key, need.en, NULL);
             seatapi_presence_end(g_base, p.token);
             return;
         }
@@ -130,17 +107,15 @@ static void add_friends(void) {
         if (*next) *next++ = 0;
         else next = NULL;
         if (!*tok) continue;
-        if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); friend_say(K("sfmp.seat.not_gamertag", "StarFoxMP: that is no gamertag"), NULL); continue; }
+        if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); continue; }
         r = seatapi_friend_request(g_base, p.token, tok);
         if (r.status / 100 == 2) {
             static const SfmpText sent = {K("sfmp.seat.friend_sent", "StarFoxMP: friend request to {name} sent (or theirs accepted)")};
             sfmp_notice(6, sent.key, sent.en, "name", tok, NULL);
-            friend_say(sent.key, sent.en, "name", tok, NULL);
         } else {
             static const SfmpText failed = {K("sfmp.seat.friend_failed", "StarFoxMP: friend request to {name}: {detail}")};
             const char *detail = r.message[0] ? r.message : r.code;
             sfmp_notice(6, failed.key, failed.en, "name", tok, "detail", detail, NULL);
-            friend_say(failed.key, failed.en, "name", tok, "detail", detail, NULL);
             all_sent = 0;
         }
     }
@@ -173,7 +148,7 @@ static void seat_thread(void *arg) {
     uint32_t backoff = 5000;
     uint64_t friends_at = plat_ms() + 60000;
     while (!atomic_load(&g_stop)) {
-        if (atomic_exchange(&g_wake, 0) || plat_ms() >= friends_at) {   // friend_add not all sent (a gamertag not there yet): asked again each minute
+        if (plat_ms() >= friends_at) {   // friend_add not all sent (a gamertag not there yet): asked again each minute
             add_friends();
             friends_at = plat_ms() + 60000;
         }
@@ -214,8 +189,7 @@ static int start_locked(int quiet) {
     setting("pin", "SFMP_PIN", pin, sizeof pin);
     if (!seatapi_name_ok(name)) {
         if (!quiet)
-            sfmp_notice(10, K("sfmp.seat.choose_tag", "StarFoxMP: choose a gamertag (StarFoxMP > Profile in the menu: 3-16 letters, digits, "
-                                                      "_ or -)"),
+            sfmp_notice(10, K("sfmp.seat.choose_tag", "StarFoxMP: choose a gamertag (ONLINE in the menu, F1: 3-16 letters, digits, _ or -)"),
                         NULL);
         return 0;
     }
@@ -232,7 +206,6 @@ static int start_locked(int quiet) {
     g_session_id[0] = g_session_key[0] = 0;
     atomic_store(&g_stop, 0);
     atomic_store(&g_ended, 0);
-    atomic_store(&g_wake, 0);
     atomic_store(&g_ready, 0);
     g_thread = plat_thread_new(seat_thread, NULL);
     atomic_store(&g_active, g_thread != NULL);
@@ -328,7 +301,7 @@ void seat_stop(void) {
     plat_unlock(&g_life);
 }
 
-// What the page shows (ui.c): SEAT_NONE no account started, SEAT_WAITING signing in or queued, SEAT_SEATED the ticket
+// What the pages show (ui_online.c): SEAT_NONE no account started, SEAT_WAITING signing in or queued, SEAT_SEATED the ticket
 // is held, SEAT_REFUSED the server refused the gamertag or its PIN. base and name: the seat server and the gamertag.
 int seat_status(char *base, size_t bcap, char *name, size_t ncap) {
     if (bcap) base[0] = 0;
@@ -339,28 +312,4 @@ int seat_status(char *base, size_t bcap, char *name, size_t ncap) {
     snprintf(name, ncap, "%s", g_name);
     plat_unlock_shared(&g_id_lock);
     return atomic_load(&g_ended) ? SEAT_REFUSED : atomic_load(&g_ready) ? SEAT_SEATED : SEAT_WAITING;
-}
-
-// A gamertag to befriend, from the page: added to friend_add, which the seat's thread sends at once (the same request
-// accepts theirs). 1 queued; 0 without a running account or when name is no gamertag.
-int seat_friend_add(const char *name) {
-    if (!atomic_load(&g_active) || atomic_load(&g_ended) || !seatapi_name_ok(name) || !g_api->setting_set) return 0;
-    char list[512] = "", next[512];
-    if (g_api->setting_get) g_api->setting_get("friend_add", list, sizeof list);
-    size_t n = strlen(name);
-    for (const char *p = list; (p = strstr(p, name)) != NULL; p += n)   // there already: only asked again
-        if ((p == list || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) { atomic_store(&g_wake, 1); return 1; }
-    if ((size_t)snprintf(next, sizeof next, "%s%s%s", list, list[0] ? "," : "", name) >= sizeof next) return 0;
-    g_api->setting_set("friend_add", next);
-    friend_line("");
-    atomic_store(&g_wake, 1);
-    return 1;
-}
-
-// How the last friend request went ("" while none has an answer); 1 when there is a line.
-int seat_friend_result(char *out, size_t cap) {
-    plat_lock(&g_friend_lock);
-    snprintf(out, cap, "%s", g_friend_line);
-    plat_unlock(&g_friend_lock);
-    return out[0] != 0;
 }
