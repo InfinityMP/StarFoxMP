@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the StarFoxMP mod for SpaceAnimalsRecomp with zig cc.
 
-    python native/build_plugin.py [--target windows|linux|all] [--package] [--install GAMEDIR] [--debug] [--dev-key PUB]
+    python native/build_plugin.py [--target windows|linux|all] [--package] [--install GAMEDIR] [--debug]
     python native/build_plugin.py --test
 
 Writes native/build/mods/starfoxmp/ (mod.json, hooks.txt, plugin/starfoxmp.dll|.so, i18n/<lang>.json, assets/, and the mod's updater:
@@ -13,9 +13,9 @@ against a fake runtime (tests/test_plugin.c) and a fake seat server on 127.0.0.1
 The mod's game-independent modules are the NPLN mod core's (npln/mod-core, a git submodule: `git submodule update
 --init`), built here as StarFoxMP (PRODUCT). Its own tests are run there: python npln/mod-core/modcore.py --test.
 
-The updater accepts a release signed with the key in tools/release/release-key.pub (tools/release/sign.py says where
-its private half lives). Without that file it accepts none. --dev-key PUB adds a second key, for a trial against
-tools/dev/fake_release.py: never in a package.
+StarFoxMP's releases are not signed: the mod and its updater are built without a release key (the mod core's
+NPLN_RELEASE_KEY), so a release is the zip and SHA256SUMS, and the updater checks the zip's SHA-256 against that list
+(tools/release/release.py writes both; .github/workflows/release.yml runs it for a tag).
 Needs Zig 0.15 (--zig PATH, else zig on PATH, else ~/tools/zig-x86_64-windows-0.15.2/zig.exe).
 """
 import argparse
@@ -51,7 +51,7 @@ SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c",
 TARGETS = {"windows": ("x86_64-windows-gnu", f"{MOD_ID}.dll"), "linux": ("x86_64-linux-gnu.2.34", f"lib{MOD_ID}.so")}
 WARN = ["-Wall", "-Wextra", "-Werror", "-std=c11"]
 INCLUDE = ["-I", str(modcore.SRC)]
-RELEASE_PUB = ROOT / "tools" / "release" / "release-key.pub"
+
 VERSION_AS = None   # tools/dev/fake_release.py: the mod built as another version (with BUILD elsewhere)
 
 
@@ -69,33 +69,13 @@ def version():
     return VERSION_AS or (ROOT / "VERSION").read_text().strip()
 
 
-def read_key(path):
-    """The public key of a .pub file: its first line that is not a comment, "kid:base64url". None without the file."""
-    path = pathlib.Path(path)
-    if not path.exists():
-        return None
-    for line in path.read_text().splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            if not all(c.isalnum() or c in ":-_" for c in line) or ":" not in line:
-                sys.exit(f"{path}: not a public key (kid:base64url): {line!r}")
-            return line
-    return None
-
-
-def build_updater(zig, target, dev_key=None):
-    """The updater into the mod's folder, as it ships: with the release key, and a dev key only when asked."""
+def build_updater(zig, target):
+    """The updater into the mod's folder, as it ships: without a release key (it asks for no signature)."""
     triple, ext, extra = modcore.UPDATER_TARGETS[target]
     name = f"{MOD_ID}-updater{ext}"
     mod = BUILD / "mods" / MOD_ID
     mod.mkdir(parents=True, exist_ok=True)
-    key = read_key(RELEASE_PUB)
-    if not key:
-        print(f"WARNING: no {RELEASE_PUB.relative_to(ROOT).as_posix()}: this updater accepts no release "
-              f"(tools/release/sign.py keygen)", flush=True)
-    if dev_key:
-        print(f"NOTE: this updater also accepts the dev key {dev_key.split(':')[0]}: not for a release", flush=True)
-    cmd = modcore.updater_command(zig, mod / name, triple, extra, PRODUCT, key, dev_key)
+    cmd = modcore.updater_command(zig, mod / name, triple, extra, PRODUCT)
     print("+", " ".join(cmd))
     subprocess.run(cmd, check=True)
     for junk in mod.glob("*.pdb"):
@@ -328,14 +308,14 @@ def package(mod):
     return zpath
 
 
-def make(zig, targets, debug=False, dev_key=None):
+def make(zig, targets, debug=False):
     """The mod's folder for the targets: the plugin, the updater, mod.json and hooks.txt. Returns it."""
     mod = BUILD / "mods" / MOD_ID
     if mod.exists():
         shutil.rmtree(mod)   # nothing of an earlier build (another target's library, another version's updater)
     for t in targets:
         build(zig, t, debug)
-        build_updater(zig, t, dev_key)
+        build_updater(zig, t)
     return stage()
 
 
@@ -372,8 +352,7 @@ def main():
     ap.add_argument("--package", action="store_true")
     ap.add_argument("--install", metavar="GAMEDIR")
     ap.add_argument("--debug", action="store_true")
-    ap.add_argument("--dev-key", metavar="PUB", help="a public key file the updater accepts besides the release key "
-                                                     "(a trial against tools/dev/fake_release.py; never with --package)")
+
     ap.add_argument("--test", action="store_true", help="the plugin's tests")
     args = ap.parse_args()
     zig = zig_path(args.zig)
@@ -381,12 +360,7 @@ def main():
         code = test(zig)
         print(f"test_plugin: {'OK' if code == 0 else f'failed ({code})'}", flush=True)
         sys.exit(1 if code else 0)
-    dev_key = None
-    if args.dev_key:
-        if args.package:
-            sys.exit("--dev-key with --package: a package never carries a dev key")
-        dev_key = read_key(args.dev_key) or sys.exit(f"{args.dev_key}: no public key there")
-    mod = make(zig, ["windows", "linux"] if args.target == "all" else [args.target], args.debug, dev_key)
+    mod = make(zig, ["windows", "linux"] if args.target == "all" else [args.target], args.debug)
     if args.package:
         package(mod)
     if args.install:

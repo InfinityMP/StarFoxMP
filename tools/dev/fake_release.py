@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""A StarFoxMP release that is not on GitHub: built here, signed with a dev key, served on 127.0.0.1.
+"""A StarFoxMP release that is not on GitHub: built here, served on 127.0.0.1.
 
     python tools/dev/fake_release.py [--version X.Y.Z] [--port 8765] [--notes TEXT] [--no-build]
 
 For trying the mod's Updates page and its updater from end to end without a GitHub release. It
 
-  1. makes a dev signing key at its first run, in scratch/update-dev/ (git ignores scratch/): dev-ed25519.key and
-     dev-key.pub. Never a release's key: only an updater built with --dev-key accepts it;
-  2. builds the mod as <version> (default: VERSION with its last number one higher) into scratch/update-dev/build,
-     packages it as native/build_plugin.py --package does, and signs SHA256SUMS with the dev key, into
-     scratch/update-dev/releases/<tag>/;
-  3. serves, until Ctrl+C, what the mod and its updater ask GitHub for:
+  1. builds the mod as <version> (default: VERSION with its last number one higher) into scratch/update-dev/build
+     (git ignores scratch/), packages it as native/build_plugin.py --package does, and writes its SHA256SUMS, into
+     scratch/update-dev/releases/<tag>/: the two assets of a release;
+  2. serves, until Ctrl+C, what the mod and its updater ask GitHub for:
         GET /repos/InfinityMP/starfoxmp/releases                         the release list (online/update.c)
         GET /repos/InfinityMP/starfoxmp/releases/download/<tag>/<name>   an asset (starfoxmp-updater)
 
 Then, in the terminal the game is started from:
 
-    python native/build_plugin.py --dev-key scratch/update-dev/dev-key.pub --install <SpaceAnimalsRecomp folder>
+    python native/build_plugin.py --install <SpaceAnimalsRecomp folder>
     $env:SFMP_UPDATE_API = "http://127.0.0.1:8765"
 
 and in the game: F1, StarFoxMP, Updates, Check now, Install.
@@ -86,20 +84,17 @@ def serve(folder, port=0):
 
 def build_release(version, notes, zig):
     sys.dont_write_bytecode = True
-    sys.path[:0] = [str(REPO / "native"), str(REPO / "tools" / "release")]
+    sys.path[:0] = [str(REPO / "native"), str(REPO / "npln" / "mod-core" / "tools")]
     import build_plugin
-    import sign
-    key, pub = DEV / "dev-ed25519.key", DEV / "dev-key.pub"
-    if not key.exists():
-        print("dev key:", sign.keygen(key, "dev1", pub), "(scratch/update-dev/, never a release's)")
+    import signing
     build_plugin.BUILD = DEV / "build"
     build_plugin.VERSION_AS = version
-    mod = build_plugin.make(build_plugin.zig_path(zig), ["windows"], dev_key=build_plugin.read_key(pub))
+    mod = build_plugin.make(build_plugin.zig_path(zig), ["windows"])
     zpath = build_plugin.package(mod)
     out = DEV / "releases" / tag_of(version)
     out.mkdir(parents=True, exist_ok=True)
     (out / zpath.name).write_bytes(zpath.read_bytes())
-    sign.write_sums(version, sign.load_seed(key), [out / zpath.name])
+    signing.write_sums(build_plugin.MOD_ID, version, None, [out / zpath.name])   # as a release: no signature
     (out / "notes.md").write_text(notes + "\n", encoding="utf-8")
     print("release:", out)
 
@@ -108,7 +103,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--version", help="the fake release's version (default: VERSION, its last number one higher)")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--notes", default="A fake release from tools/dev/fake_release.py, signed with the dev key.")
+    ap.add_argument("--notes", default="A fake release from tools/dev/fake_release.py.")
     ap.add_argument("--no-build", action="store_true", help="serve scratch/update-dev/releases as it is")
     ap.add_argument("--zig")
     args = ap.parse_args()
@@ -122,7 +117,7 @@ def main():
     port = server.server_address[1]
     print(f"\nserving {[r['tag_name'] for r in release_list(DEV / 'releases')]} on http://127.0.0.1:{port} (Ctrl+C ends it)")
     print("in the terminal the game is started from:")
-    print("  python native/build_plugin.py --dev-key scratch/update-dev/dev-key.pub --install <SpaceAnimalsRecomp folder>")
+    print("  python native/build_plugin.py --install <SpaceAnimalsRecomp folder>")
     print(f'  $env:SFMP_UPDATE_API = "http://127.0.0.1:{port}"')
     print("in the game: F1, StarFoxMP, Updates, Check now, Install", flush=True)
     try:
