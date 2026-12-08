@@ -4,7 +4,8 @@
 // that as the place to come back to and later calls SwitchToFiber(0). The runtime's fibers know no fiber 0 and stop
 // the game there ("SwitchToFiber to an unknown fiber 0x0"); the NPLN client awaits this way on every call.
 //
-// The plugin API has no way to name a thread's own context. But the runtime goes back to it by itself when a fiber's
+// The runtime's fiber_to_thread does exactly this. A runtime without it has no way to name a thread's own context;
+// but it goes back to it by itself when a fiber's
 // function returns 0 (the next fiber to run; 0: the thread's context). So for SwitchToFiber(0) the mod makes a helper
 // fiber whose function is any function of the game that only returns 0, and switches to it: the runtime saves the
 // calling fiber as for any switch, runs the helper, which ends at once, and lands on the thread's context. When the
@@ -32,6 +33,7 @@ typedef struct { _Alignas(16) unsigned char fiber[0x200]; _Alignas(16) unsigned 
 
 static void ov_switch_to_fiber(SarCpu *c) {
     if (arg_x(c, 0)) { ret_x(c, g_api->call_original(c)); return; }
+    if (sfmp_api_has_guest()) { g_api->fiber_to_thread(c); return; }
     if (!g_init_fn || !g_zero_fn || !g_current_fn) {
         sfmp_log("fiber: SwitchToFiber(0) and no way back to the thread's context (the sdk's fiber functions were not found)");
         ret_x(c, g_api->call_original(c));
@@ -66,6 +68,6 @@ int fiber_install(void) {
         sfmp_log("fiber: override of nn::os::SwitchToFiber refused");
         return 0;
     }
-    g_api->on_game_loaded(fiber_loaded, NULL);
+    if (!sfmp_api_has_guest()) g_api->on_game_loaded(fiber_loaded, NULL);   // the helper fiber's parts
     return 1;
 }

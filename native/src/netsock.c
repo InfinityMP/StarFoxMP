@@ -911,7 +911,10 @@ static void getaddrinfo_common(SarCpu *c, const char *label) {
     // one block: a mark, the nodes, their addresses, the canonical name
     size_t size = 16 + (size_t)n * (GAI_SIZE + 16) + canon;
     resolve();
-    uint64_t kind = 1, block = g_malloc_fn && g_free_fn ? g_api->call(c, g_malloc_fn, 1, (uint64_t)size) : 0;
+    // the runtime's guest memory (freed by the mod's freeaddrinfo only, never by the game's free); an older runtime:
+    // the game's own malloc
+    uint64_t kind = 3, block = sfmp_api_has_guest() ? g_api->guest_alloc(size) : 0;
+    if (!block && g_malloc_fn && g_free_fn) { block = g_api->call(c, g_malloc_fn, 1, (uint64_t)size); kind = 1; }
     if (!block) { block = (uint64_t)(uintptr_t)malloc(size); kind = 2; }   // no heap of the game's: the mod's
     if (!block) { freeaddrinfo(list); ret_x(c, (uint64_t)G_EAI_MEMORY); return; }
     uint8_t *b = sar_guest_ptr(block), *nodes = b + 16, *addrs = nodes + (size_t)n * GAI_SIZE, *name = addrs + (size_t)n * 16;
@@ -962,6 +965,7 @@ static void ov_freeaddrinfo(SarCpu *c) {
     memset(b, 0, 8);
     if (kind == 1 && g_free_fn) g_api->call(c, g_free_fn, 1, (uint64_t)(uintptr_t)b);
     else if (kind == 2) free(b);
+    else if (kind == 3 && sfmp_api_has_guest()) g_api->guest_free((uint64_t)(uintptr_t)b);
 }
 // GetHostEntByName / GetHostByName(name): a hostent (name 0, aliases 8, addrtype 0x10, length 0x14, addr_list 0x18)
 // kept per thread, as the C library's

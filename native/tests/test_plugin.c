@@ -110,6 +110,22 @@ static char g_mod_dir[512];
 static const char *g_hooks_path;
 static const char *g_game_version = "2.0.0";
 
+// the entries after `extension`: vector registers where the runtime keeps them, the fiber switch, guest memory
+static int g_old_api, g_to_thread, g_guest_allocs, g_guest_frees;
+static int fk_vreg_get(const SarCpu *c, int n, void *out) {
+    if (n < 0 || n > 31) return 0;
+    memcpy(out, (const uint8_t *)c + 352 + 16 * n, 16);
+    return 1;
+}
+static int fk_vreg_set(SarCpu *c, int n, const void *in) {
+    if (n < 0 || n > 31) return 0;
+    memcpy((uint8_t *)c + 352 + 16 * n, in, 16);
+    return 1;
+}
+static int fk_fiber_to_thread(SarCpu *c) { (void)c; g_to_thread++; return 1; }
+static uint64_t fk_guest_alloc(size_t size) { g_guest_allocs++; return (uint64_t)(uintptr_t)calloc(1, size); }
+static void fk_guest_free(uint64_t addr) { g_guest_frees++; free((void *)(uintptr_t)addr); }
+
 static void reset(void) {
     g_nov = 0; g_nsettings = 0; g_original = NULL; g_nloaded = 0;
     netsock_test_reset();
@@ -134,6 +150,12 @@ static void reset(void) {
     g_exit_cb = NULL;
     g_api_fake.module_base = fk_module_base;
     g_api_fake.guest_symbol = fk_guest_symbol;
+    g_api_fake.vreg_get = fk_vreg_get;
+    g_api_fake.vreg_set = fk_vreg_set;
+    g_api_fake.fiber_to_thread = fk_fiber_to_thread;
+    g_api_fake.guest_alloc = fk_guest_alloc;
+    g_api_fake.guest_free = fk_guest_free;
+    if (g_old_api) g_api_fake.size = offsetof(SarPluginApi, vreg_get);   // a runtime from before these entries
     set("update", "off");          // no release check against GitHub from the tests
     set("discord_shown", "1");     // the one-time invitation stays out of the notice checks
 }
@@ -194,6 +216,7 @@ static void test_trace_mode(void) {
         for (int j = i + 1; j < nettrace_entry_count(); j++) CHECK(strcmp(nettrace_entry_name(i), nettrace_entry_name(j)));
 }
 
+static void sdk_seven(SarCpu *c) { c->x[0] = 7; }
 static void test_trace_net(void) {
     reset();
     set("mode", "trace");
@@ -224,7 +247,34 @@ static void test_trace_net(void) {
     netsock_test_node[0] = 0;
     gai(&c);
     CHECK(c.x[0] == 8 && res == 0 && netsock_test_node[0] == 0);
-    CHECK(find("_ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE") != NULL);
+    // SwitchToFiber(0): the runtime's fiber_to_thread; any other fiber goes on to the SDK
+    SarGuestFn sw = find("_ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE");
+    CHECK(sw != NULL);
+    if (sw) {
+        int before = g_to_thread;
+        memset(&c, 0, sizeof c);
+        sw(&c);
+        CHECK(g_to_thread == before + (g_old_api ? 0 : 1));
+        g_original = sdk_seven;
+        memset(&c, 0, sizeof c);
+        c.x[0] = 0x1000;
+        sw(&c);
+        CHECK(g_to_thread == before + (g_old_api ? 0 : 1) && c.x[0] == 7);
+        g_original = NULL;
+    }
+    // a getaddrinfo answer: the runtime's guest memory, given back by freeaddrinfo (an older runtime: the game's heap)
+    SarGuestFn fai = find("nnsocketFreeAddrInfo");
+    int ga = g_guest_allocs, gf = g_guest_frees, ma = g_mallocs, mf = g_frees;
+    memset(&c, 0, sizeof c);
+    c.x[0] = (uint64_t)(uintptr_t)"192.0.2.9";
+    c.x[3] = (uint64_t)(uintptr_t)&res;
+    gai(&c);
+    CHECK(c.x[0] == 0 && res != 0);
+    memset(&c, 0, sizeof c);
+    c.x[0] = res;
+    if (res && fai) fai(&c);
+    CHECK(g_guest_allocs - ga == !g_old_api && g_guest_frees - gf == !g_old_api);
+    CHECK(g_mallocs - ma == g_old_api && g_frees - mf == g_old_api);
 }
 
 // A self-signed DER stand-in: the plugin does not parse it, only carries it.
@@ -246,7 +296,6 @@ static void write_pem(const char *path) {
     fclose(f);
 }
 
-static void sdk_seven(SarCpu *c) { c->x[0] = 7; }
 // ---- netsock.c: names --------------------------------------------------------------------------------------------------
 #define P(x) ((uint64_t)(uintptr_t)(x))
 static void call3(SarGuestFn f, SarCpu *c, uint64_t a, uint64_t b, uint64_t d) {
@@ -265,7 +314,7 @@ static void test_online_names(void) {
     SarGuestFn all[3] = {gai, gai2, gai3};
     for (int k = 0; k < 3; k++) {
         uint64_t res = 0;
-        int mallocs = g_mallocs, frees = g_frees;
+        int mallocs = g_guest_allocs, frees = g_guest_frees, game_mallocs = g_mallocs;
         uint8_t hints[0x30] = {0};
         hints[8] = 1;   // SOCK_STREAM
         memset(&c, 0, sizeof c);
@@ -273,7 +322,7 @@ static void test_online_names(void) {
         all[k](&c);
         CHECK(c.x[0] == 0 && res != 0);
         CHECK(!strcmp(netsock_test_node, "127.0.0.1") && !strcmp(netsock_test_service, "8905"));
-        CHECK(g_mallocs == mallocs + 1);
+        CHECK(g_guest_allocs == mallocs + 1 && g_mallocs == game_mallocs);   // never the game's malloc
         if (res) {
             const uint8_t *ai = (const uint8_t *)(uintptr_t)res;
             int32_t family, socktype; uint32_t alen; uint64_t sap, next;
@@ -285,7 +334,7 @@ static void test_online_names(void) {
             CHECK(sa[2] == (g_cfg.port >> 8) && sa[3] == (g_cfg.port & 0xff));
             CHECK(sa[4] == 127 && sa[5] == 0 && sa[6] == 0 && sa[7] == 1);
             call3(fai, &c, res, 0, 0);
-            CHECK(g_frees == frees + 1);
+            CHECK(g_guest_frees == frees + 1);
         }
     }
     // the console maker's other names are refused, never resolved
@@ -542,7 +591,7 @@ static void test_online_mode(void) {
     set("server", "127.0.0.1:8905");
     set("name", "Fox");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_nloaded == 3);   // online's events, the fiber functions, the plugin's own
+    CHECK(g_nloaded == 2);   // online's events, the plugin's own (the fiber parts only on a runtime without fiber_to_thread)
     test_online_names();
     test_sockets();
     SarCpu c = {0};
@@ -978,6 +1027,17 @@ static void test_crypto(void) {
         mul((SarCpu *)(void *)cpu);
         for (int i = 0; i < 16; i++) rev[i] = cpu[352 + 15 - i];
         CHECK(!memcmp(rev, h, 16));
+        // through vreg_get / vreg_set when the runtime has them: H * H either way
+        uint8_t sq[2][16];
+        for (int old = 0; old < 2; old++) {
+            g_api_fake.size = old ? offsetof(SarPluginApi, vreg_get) : sizeof g_api_fake;
+            memset(cpu, 0, sizeof cpu);
+            for (int i = 0; i < 16; i++) cpu[352 + i] = cpu[352 + 16 + i] = h[15 - i];
+            mul((SarCpu *)(void *)cpu);
+            memcpy(sq[old], cpu + 352, 16);
+        }
+        g_api_fake.size = sizeof g_api_fake;
+        CHECK(!memcmp(sq[0], sq[1], 16) && memcmp(sq[0], h, 16));
     }
     // XTS-AES-128, IEEE 1619 vector 1 (keys and data all zero): the last block is held back and comes out with the
     // next call, through the object's block function
@@ -1023,6 +1083,9 @@ int main(int argc, char **argv) {
     test_hostmap();
     test_trace_mode();
     test_trace_net();
+    g_old_api = 1;   // a runtime without vreg / fiber_to_thread / guest_alloc: the mod's own ways around
+    test_trace_net();
+    g_old_api = 0;
     test_online_mode();
     test_online_slot2();
     test_online_without_ca();

@@ -40,6 +40,12 @@ typedef struct SfmpConfig {
 } SfmpConfig;
 
 extern const SarPluginApi *g_api;
+// 1: the runtime has the entries added after `extension` (vreg_get / vreg_set, fiber_to_thread, guest_alloc /
+// guest_free). An older runtime of the same API version does not: each use keeps its own way around then.
+static inline int sfmp_api_has_guest(void) {
+    return g_api->size > offsetof(SarPluginApi, guest_free) && g_api->vreg_get && g_api->vreg_set && g_api->fiber_to_thread &&
+           g_api->guest_alloc && g_api->guest_free;
+}
 extern SfmpConfig g_cfg;
 
 // config.c

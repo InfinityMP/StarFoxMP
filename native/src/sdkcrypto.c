@@ -449,12 +449,19 @@ static void ov_ghash_update(SarCpu *c) {
     st64(self + 0x130, size);
 }
 // The sdk's own multiply (sdk + 0x17c90, no name): v0 = v0 * v1. Its arguments are vector registers, which SarCpu
-// does not show: they are read where the runtime's CPUState keeps them (v[32] at byte 352, a layout its cpu.h
-// freezes with a static_assert). GhashImpl's other functions (InitializeHashKey, GfMultH, ProcessPartialData,
+// does not show: the runtime's vreg_get / vreg_set read and write them. A runtime without these: where its CPUState
+// keeps them (v[32] at byte 352, a layout its cpu.h freezes with a static_assert). GhashImpl's other functions (InitializeHashKey, GfMultH, ProcessPartialData,
 // GetGhash) call it and stay the game's code.
 enum { CPU_V_OFFSET = 352 };
 #define SDK_GF_MUL_OFFSET 0x17c90ull
 static void ov_gf_mul(SarCpu *c) {
+    if (sfmp_api_has_guest()) {
+        uint8_t a[16], b[16];
+        if (!g_api->vreg_get(c, 0, a) || !g_api->vreg_get(c, 1, b)) return;
+        gf_mul(a, a, b);
+        g_api->vreg_set(c, 0, a);
+        return;
+    }
     uint8_t *v = (uint8_t *)c + CPU_V_OFFSET;
     gf_mul(v, v, v + 16);
 }

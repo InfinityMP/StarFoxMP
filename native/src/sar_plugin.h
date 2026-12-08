@@ -52,7 +52,8 @@ extern "C" {
 // The start of the runtime's guest CPU state (runtime/cpu.h CPUState); ABI-stable for every API version (the runtime
 // checks it at build time). Arguments in x[0..7], the result in x[0], the return address in x[30].
 // SAR: x has 31 entries (mkw-recomp's MkwCpu has 32 with x[31] unused), so sp is at byte 248, not 256. Code that names
-// the fields (c->x[0], c->sp, c->pc) compiles unchanged; code that hard-codes offsets does not.
+// the fields (c->x[0], c->sp, c->pc) compiles unchanged; code that hard-codes offsets does not. The vector registers
+// are not part of SarCpu: vreg_get / vreg_set read and write them.
 typedef struct SarCpu {
     uint64_t x[31];   // x0-x30
     uint64_t sp;
@@ -183,6 +184,25 @@ typedef struct SarPluginApi {
     // Planned: "ui" 1 (the overlay drawn with the plugin's triangles and textures, its input, a settings tab and the
     // mod's page; the shapes of mkw-recomp's MkwOverlay / MkwDrawList / MkwPage). See docs/PLUGIN-ABI.md.
     const void *(*extension)(const char *name, uint32_t version);
+
+    // ---- SAR: vector registers, on a guest thread (SarCpu holds only x, sp and pc)
+    // v<n> (0-31) of c as 16 bytes, low lane first (q<n>; d<n> and s<n> are its first 8 and 4 bytes). 1 done, 0 if n
+    // is out of range. An override that takes or returns floating-point or vector values reads and writes them here.
+    int (*vreg_get)(const SarCpu *c, int n, void *out16);
+    int (*vreg_set)(SarCpu *c, int n, const void *in16);
+
+    // ---- SAR: fibers, on a guest thread
+    // Suspends the calling guest thread's current nn::os fiber and resumes the thread's own context, the one
+    // nn::os::GetCurrentFiber reports as 0: what SwitchToFiber(0) means. Returns when the fiber is switched to again
+    // (1), at once if the thread already runs its own context (1), or 0 if c is not the calling thread's SarCpu.
+    int (*fiber_to_thread)(SarCpu *c);
+
+    // ---- SAR: guest memory, any thread
+    // A block the game and system services can address (an IPC buffer descriptor holds 39 bits: a plugin's own host
+    // memory does not qualify). Zeroed, 16-byte aligned; 0 when out of memory (64 MiB for all plugins together).
+    // Never pass it to the game's free(), nor one of the game's own blocks to guest_free.
+    uint64_t (*guest_alloc)(size_t size);
+    void (*guest_free)(uint64_t addr);
 } SarPluginApi;
 
 #ifdef __cplusplus
