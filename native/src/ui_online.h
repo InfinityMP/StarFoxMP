@@ -8,6 +8,7 @@
 // ---- ui.c
 const SarUiApi *ui_api(void);            // the runtime's table while the mod's UI is open, else NULL
 int ui_open(const char *page);           // a page of the mod's over the tab (NULL: back to what was under it)
+int ui_open_entry(const char *entry);    // the tab on one of its sidebar entries; 0: not here (open a page instead)
 int ui_open_url(const char *url);        // an address in the player's browser
 // 1: the runtime's toasts can be answered during play (SarUiToast.hold_button, dismiss_button). again: asked anew
 // (another run of the mod, another table), else as it was found for this table.

@@ -1376,8 +1376,15 @@ static int fu_open(void *ctx, const char *page) {
     snprintf(g_open_page, sizeof g_open_page, "%s", page ? page : "");
     return 1;
 }
-// A runtime whose toasts are answered during play (SarUiToast.hold_button, dismiss_button), or one from before them.
+// A runtime whose toasts are answered during play (SarUiToast.hold_button, dismiss_button), or one from before them:
+// the one with open_entry (sar_ui.h's marker of that runtime).
 static int g_holds;
+static char g_open_entry[64];
+static int fu_open_entry(void *ctx, const char *page, const char *entry) {
+    (void)ctx;
+    snprintf(g_open_entry, sizeof g_open_entry, "%s/%s", page ? page : "", entry ? entry : "");
+    return 1;
+}
 static uint32_t g_toast_hold, g_toast_dismiss;
 static void (*g_toast_hold_cb)(void *), (*g_toast_gone_cb)(void *);
 static void *g_toast_user;
@@ -1627,7 +1634,7 @@ static void ui_reset(void) {
     plat_unlock(&g_said_lock);
     memset(&g_shortcut, 0, sizeof g_shortcut);
     g_ask_cb = NULL; g_ui_close = NULL;
-    g_holds = 0; g_toast_hold = g_toast_dismiss = 0; g_toast_hold_cb = g_toast_gone_cb = NULL; g_toast_user = NULL;
+    g_holds = 0; g_ui_fake.open_entry = NULL; g_open_entry[0] = 0; g_toast_hold = g_toast_dismiss = 0; g_toast_hold_cb = g_toast_gone_cb = NULL; g_toast_user = NULL;
     set("mode", "trace");
 }
 
@@ -1888,7 +1895,7 @@ static void test_ui_online(const char *seat_url) {
     set("update", "off");
     set("discord_shown", "1");
     set("mode", "trace");
-    g_holds = 1;                                         // a runtime whose toasts are answered during play
+    g_holds = 1; g_ui_fake.open_entry = fu_open_entry;   // a runtime whose toasts are answered during play
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 9);
     CHECK(step_until(UI_STEP_PROVIDER));
     g_press = "setup.provider.0";
@@ -1910,7 +1917,7 @@ static void test_ui_online(const char *seat_url) {
     CHECK(ui_until("profile", "A gamertag belongs to a server") && g_built.text_rows == 0);
     g_press = "profile.to_servers";
     ui_build("profile", 0);
-    CHECK(!strcmp(g_open_page, "sfmp.servers") && snap().acct.seq == 0);
+    CHECK(!strcmp(g_open_entry, "options/setup") && snap().acct.seq == 0);   // the setup, by open_entry
     // the friends drawer: nothing without a gamertag
     page_build("sfmp.friends", 1);
     CHECK(strstr(g_text, "finish Get connected first") != NULL && g_built.text_rows == 0);
@@ -2026,7 +2033,7 @@ static void test_ui_online(const char *seat_url) {
     CHECK(page_until("sfmp.privacy", "The fake server keeps a name") && strstr(g_text, "Withdraw My Consent") != NULL);
     g_press = "conn.switch";
     ui_build("connection", 0);
-    CHECK(!strcmp(g_open_page, "sfmp.servers"));
+    CHECK(!strcmp(g_open_entry, "options/servers"));   // the Servers entry, by open_entry
     page_build("sfmp.servers", 1);
     CHECK(page_until("sfmp.servers", "Playing on: fake"));
     ui_build("servers", 1);
@@ -2098,7 +2105,7 @@ static void test_ui_online(const char *seat_url) {
     if (g_toast_hold_cb) g_toast_hold_cb(g_toast_user);  // OK held on the toast: accepted
     CHECK(page_until("sfmp.friends", "You and Luz are friends now.") && said_until("You and Luz are friends now."));
     // a runtime from before those toasts: the toast points at the drawer, where Decline is
-    g_holds = 0;
+    g_holds = 0; g_ui_fake.open_entry = NULL;
     ui_toast_holds(&g_ui_fake, 1);
     fake_friends(seat_url, "Rafa", "FoxMcCloud", "none");
     fake_friends(seat_url, "Rafa", "FoxMcCloud", "request");

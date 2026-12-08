@@ -91,19 +91,17 @@ int ui_open(const char *page) {
     const SarUiApi *ui = g_ui;
     return ui && SAR_UI_HAS(ui, SarUiApi, open) && ui->open && ui->open(ui->ctx, page);
 }
-// Whether the runtime reads a toast's hold_button and dismiss_button. Its table has no entry that came with them, so
-// it is asked the one way there is: a runtime that reads them refuses a toast whose hold_button is no SAR_UI_BUTTON_*,
-// and one from before takes that toast (which is removed before a frame shows it).
+// An entry of the ONLINE tab's sidebar, the tab opened on it; 0 on a runtime without open_entry or when the entry is
+// not shown now (the caller then opens a page of its own).
+int ui_open_entry(const char *entry) {
+    const SarUiApi *ui = g_ui;
+    return ui && SAR_UI_HAS(ui, SarUiApi, open_entry) && ui->open_entry && ui->open_entry(ui->ctx, PAGE, entry);
+}
+// Whether the runtime reads a toast's hold_button and dismiss_button: sar_ui.h names open_entry as the marker of the
+// runtime that came with them (with the overlay's shortcuts and a progress without text).
 int ui_toast_holds(const SarUiApi *ui, int again) {
-    static const SarUiApi *asked;
-    static int holds;
-    if (!ui || !SAR_UI_HAS(ui, SarUiApi, toast) || !ui->toast) return 0;
-    if (asked == ui && !again) return holds;
-    SarUiToast probe = {.size = sizeof probe, .id = "sfmp.probe", .title = "StarFoxMP", .seconds = 0.1f, .hold_button = 0x7fffffff};
-    holds = !ui->toast(ui->ctx, &probe);
-    if (!holds && SAR_UI_HAS(ui, SarUiApi, remove) && ui->remove) ui->remove(ui->ctx, SAR_UI_TOAST, "sfmp.probe");
-    asked = ui;
-    return holds;
+    (void)again;
+    return ui && SAR_UI_HAS(ui, SarUiApi, toast) && ui->toast && SAR_UI_HAS(ui, SarUiApi, open_entry) && ui->open_entry;
 }
 static int copy_text(const char *text) {
     const SarUiApi *ui = g_ui;

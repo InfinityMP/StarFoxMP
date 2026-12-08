@@ -842,7 +842,8 @@ void ui_profile_build(const SarUiBuilder *b, void *user) {
     if (!s.server[0]) {
         b->text(b, SAR_UI_TONE_NORMAL,
                 T(K("sfmp.profile.no_server", "A gamertag belongs to a server: choose the server you play on first.")));
-        if (b->button(b, "profile.to_servers", T(K("sfmp.profile.to_servers", "Choose a Server")), SAR_UI_BUTTON_PRIMARY))
+        if (b->button(b, "profile.to_servers", T(K("sfmp.profile.to_servers", "Choose a Server")), SAR_UI_BUTTON_PRIMARY) &&
+            !ui_open_entry("setup") && !ui_open_entry("servers"))
             ui_open(PAGE_BROWSER);
         return;
     }
@@ -1156,7 +1157,9 @@ void ui_connection_build(const SarUiBuilder *b, void *user) {
         if (r) g_disconnect = 0;
         return;
     }
-    if (b->button(b, "conn.switch", T(K("sfmp.conn.switch", "Switch Server")), SAR_UI_BUTTON_NORMAL)) ui_open(PAGE_BROWSER);
+    if (b->button(b, "conn.switch", T(K("sfmp.conn.switch", "Switch Server")), SAR_UI_BUTTON_NORMAL) &&
+        !ui_open_entry("servers"))
+        ui_open(PAGE_BROWSER);   // a runtime without open_entry: the browser as a page over the tab
     if (b->button(b, "conn.disconnect", T(K("sfmp.srv.disconnect", "Disconnect")), SAR_UI_BUTTON_DANGER)) g_disconnect = 1;
 }
 

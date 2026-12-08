@@ -64,6 +64,7 @@ static int fi_texture_update(void *ctx, uint32_t tex, const uint8_t *rgba, int r
 static void invite_runtime(int popup, int filter, int ui) {
     ui_reset();
     g_holds = g_holds_want;
+    g_ui_fake.open_entry = g_holds ? fu_open_entry : NULL;   // the marker of the runtime with hold toasts
     g_ui_on = ui;
     g_ui_fake.page = fi_page; g_ui_fake.toast = fi_toast; g_ui_fake.remove = fi_remove; g_ui_fake.popup = fi_popup;
     g_ui_fake.texture_create = fi_texture_create; g_ui_fake.texture_update = fi_texture_update;

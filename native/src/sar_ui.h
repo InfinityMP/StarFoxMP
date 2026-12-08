@@ -550,8 +550,9 @@ typedef struct SarUiBuilder {
     // row_text with a rule (may be NULL: as row_text with flags 0).
     int (*row_text2)(const struct SarUiBuilder *b, const char *id, const char *label, const char *hint, char *buf,
                      int cap, const SarUiTextRule *rule);
-    // A bar that shows how far something is, or how loud: label left, the bar, text (may be NULL: "42 %", "3 of
-    // 12") at its right, the bar coloured by tone (NORMAL: the accent). fraction 0 to 1; below 0 (or not a number):
+    // A bar that shows how far something is, or how loud: label left, the bar, text ("3 of 12"; NULL: the
+    // runtime's "42 %"; "": none, the bar alone, since open_entry came) at its right, the bar shortened to leave the
+    // text its width, coloured by tone (NORMAL: the accent). fraction 0 to 1; below 0 (or not a number):
     // the runtime's spinner instead of a bar, for work whose end is not known. A shown page is built every frame, so
     // a level meter only needs its current value here.
     void (*progress)(const struct SarUiBuilder *b, const char *label, float fraction, const char *text,
@@ -709,6 +710,16 @@ typedef struct SarUiApi {
     // 1: shown or closed; 0: refused (no such page of the plugin's, its UI is closed or faulted, or in the game the
     // runtime's classic menu is in use, which shows no mod's page), logged.
     int (*popup)(void *ctx, const char *page_id);
+
+    // ---- added within version 1, later (SAR_UI_HAS(ui, SarUiApi, open_entry))
+    // A runtime that has open_entry also has, from the same release: SarUiToast's hold_button, hold_seconds,
+    // dismiss_button and dismissed; SAR_UI_HOME_SHORTCUT items shown in the in-game overlay; SarUiBuilder.progress's
+    // text "" for no text. Test this entry for any of them.
+    // Opens page_id, a SAR_UI_LAYOUT_SIDEBAR_CONTENT page of the plugin's, exactly as open() does, with entry_id (a
+    // shown nav_item of that page) chosen in its sidebar instead of start_entry. Any thread; the page shows at a
+    // later frame.
+    // 1: done; 0: refused (no such page of the plugin's, not a sidebar page, no such shown entry of it), logged.
+    int (*open_entry)(void *ctx, const char *page_id, const char *entry_id);
 } SarUiApi;
 
 // The export, optional: SAR_PLUGIN_EXPORT int sar_ui_init(const SarUiApi *ui, uint32_t ui_version, const char **message).
