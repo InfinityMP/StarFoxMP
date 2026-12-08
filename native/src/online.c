@@ -11,6 +11,7 @@
 //     studio's other names),
 //   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
 #include "sfmp.h"
+#include "common/plat.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -586,6 +587,32 @@ static void resolve_events(void *user) {
         sfmp_log("online: nn::os system events not found in the sdk: the account and clock tasks will fail");
 }
 
+// Frame hitches (online mode): a frame over 40 ms of host time is logged (at most one line a second) with the mod's
+// log lines written meanwhile, so a stutter can be told apart from the debug trace's own cost.
+static void hitch_frame(SarCpu *c, uint64_t frame, void *user) {
+    (void)c; (void)user;
+    static uint64_t last_ms, last_report, worst, slow;
+    static unsigned last_lines;
+    uint64_t now = plat_ms();
+    unsigned lines = sfmp_log_lines();
+    if (last_ms) {
+        uint64_t dt = now - last_ms;
+        if (dt > 40) {
+            slow++;
+            if (dt > worst) worst = dt;
+            if (now - last_report >= 1000) {
+                sfmp_log("hitch: frame %llu took %llu ms (%llu slow frames, worst %llu ms, since the last report; %u log lines in it)",
+                         (unsigned long long)frame, (unsigned long long)dt, (unsigned long long)slow,
+                         (unsigned long long)worst, lines - last_lines);
+                last_report = now;
+                slow = worst = 0;
+            }
+        }
+    }
+    last_ms = now;
+    last_lines = sfmp_log_lines();
+}
+
 int online_install(void) {
     if (!load_ca(g_cfg.ca_file)) {
         sfmp_log("online: no lobby CA at %s: staying offline (the game would trust nothing)", g_cfg.ca_file);
@@ -598,6 +625,7 @@ int online_install(void) {
         if (g_api->override_symbol(kRegs[i].name, kWrapped[i])) n++;
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
+    if (g_api->on_guest_frame) g_api->on_guest_frame(hitch_frame, NULL);
     g_api->on_game_loaded(resolve_events, NULL);
     if (g_api->override_address) {
         int ok = g_api->override_address(CVAR_GET_ADDR, ov_cvar_get);

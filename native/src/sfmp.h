@@ -65,6 +65,7 @@ static inline void ret_x(SarCpu *c, uint64_t v) { c->x[0] = v; }
 
 // A guest export by name, cached by the caller (0 when the module defines none).
 uint64_t sfmp_sym(const char *name);
+unsigned sfmp_log_lines(void);     // log.c: lines written so far
 
 // nettrace.c: the debug hook. Installs its logging overrides (trace and online modes). Returns how many.
 int nettrace_install(void);
@@ -102,6 +103,21 @@ int invite_pending(void);                            // an invitation has arrive
 size_t invite_pop(void *out, size_t cap);            // the oldest one (0: none)
 int invite_parse(const char *body, void (*each)(const char *from, const unsigned char *data, size_t len));
 int autopilot_parse(const char *line);
+// chat.c: the game's GameChat session (nn::chat), answered by the mod in online mode (docs/VOICE-CAMERA.md)
+enum { CHAT_ROOM_SIZE = 0xf0, CHAT_ROOM_MEMBERS = 11 };   // nn::chat::RoomInfo as the game reads it
+typedef struct ChatMember {
+    uint64_t account;   // NetworkServiceAccountId
+    uint8_t camera;     // the member's camera is on
+} ChatMember;
+int chat_install(void);                 // how many nn::chat functions it answers
+int chat_claims(const char *name);      // 1: chat.c answers this name (nettrace.c leaves it alone)
+// RoomInfo for the player `self` and the remote members (the player, account 0 and repeats left out; those with a
+// camera first). Returns the count written (at most CHAT_ROOM_MEMBERS).
+int chat_room_encode(uint8_t out[CHAT_ROOM_SIZE], uint64_t self, int self_camera, const ChatMember *members, int n);
+// The room the game is told about, any thread. uid: the local user's nn::account::Uid (16 bytes); NULL or all zero:
+// in no chat (the state at start).
+void chat_room_set(const unsigned char *uid, uint64_t self, int self_camera, const ChatMember *members, int n);
+size_t chat_sharing_key(char *out, size_t cap);   // the game's SetSharingKey string ("" when cleared); its length
 // hostmap.c
 typedef enum {
     HOST_LITERAL,     // an IPv4 literal: used as it is

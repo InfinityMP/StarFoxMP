@@ -40,8 +40,12 @@ void sfmp_log_close(void) {
     UNLOCK();
 }
 
+static volatile long g_lines;   // lines written (the frame-hitch report says how many fell in a slow frame)
+unsigned sfmp_log_lines(void) { return (unsigned)g_lines; }
+
 static void vwrite(int runtime, const char *fmt, va_list ap) {
     char line[2048];
+    g_lines++;
     vsnprintf(line, sizeof line, fmt, ap);
     if (runtime && g_api && g_api->log) g_api->log("%s", line);
     LOCK();
