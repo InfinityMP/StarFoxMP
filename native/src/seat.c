@@ -220,7 +220,9 @@ int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin
 
 int seat_ticket_wait(int ms) {
     if (!g_thread) return 0;
+    uint64_t w = prof_wait_begin();   // the game's sign-in thread stands still here (prof.c: the hitch report says so)
     for (int t = 0; t < ms && !atomic_load(&g_ready); t += 50) plat_sleep_ms(50);
+    prof_wait_end(w);
     return atomic_load(&g_ready);
 }
 

@@ -173,7 +173,7 @@ int chat_install(void) {
     unlock();
     int n = 0;
     for (int i = 0; i < N_CHAT; i++) {
-        if (g_api->override_symbol(kChat[i].name, kChat[i].fn)) n++;
+        if (g_api->override_symbol(kChat[i].name, prof_wrap(kChat[i].name, NULL, kChat[i].fn))) n++;
         else sfmp_trace("chat: %s not overridden (the runtime refused it)", kChat[i].name);
     }
     sfmp_log("chat: %d of %d GameChat calls answered by the mod (no chat, nobody in the room)", n, N_CHAT);

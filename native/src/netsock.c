@@ -43,8 +43,8 @@ typedef int HLen;
 #define H_POLLOUT POLLWRNORM
 static int h_err(void) { return WSAGetLastError(); }
 static void h_close(HSock s) { closesocket(s); }
-static int h_poll(HPoll *p, size_t n, int ms) { return WSAPoll(p, (ULONG)n, ms); }
-static void h_sleep(int ms) { Sleep((DWORD)ms); }
+static int h_poll_now(HPoll *p, size_t n, int ms) { return WSAPoll(p, (ULONG)n, ms); }
+static void h_sleep_now(int ms) { Sleep((DWORD)ms); }
 static void h_nonblock(HSock s, int on) { u_long v = on ? 1 : 0; ioctlsocket(s, FIONBIO, &v); }
 #ifndef SIO_UDP_CONNRESET
 #define SIO_UDP_CONNRESET _WSAIOW(IOC_VENDOR, 12)
@@ -70,14 +70,28 @@ typedef socklen_t HLen;
 #define H_POLLOUT POLLOUT
 static int h_err(void) { return errno; }
 static void h_close(HSock s) { close(s); }
-static int h_poll(HPoll *p, size_t n, int ms) { return poll(p, (nfds_t)n, ms); }
-static void h_sleep(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 1000000L}; nanosleep(&t, NULL); }
+static int h_poll_now(HPoll *p, size_t n, int ms) { return poll(p, (nfds_t)n, ms); }
+static void h_sleep_now(int ms) { struct timespec t = {ms / 1000, (ms % 1000) * 1000000L}; nanosleep(&t, NULL); }
 static void h_nonblock(HSock s, int on) {
     int fl = fcntl(s, F_GETFL, 0);
     fcntl(s, F_SETFL, on ? (fl | O_NONBLOCK) : (fl & ~O_NONBLOCK));
 }
 #define H_NOSIGNAL MSG_NOSIGNAL
 #endif
+// The calls that block the calling thread until the network or a timeout says otherwise: marked as waiting for the
+// frame-hitch report (prof.c), which then tells a function that waited from one that worked.
+static int h_poll(HPoll *p, size_t n, int ms) {
+    if (!ms) return h_poll_now(p, n, 0);
+    uint64_t w = prof_wait_begin();
+    int r = h_poll_now(p, n, ms);
+    prof_wait_end(w);
+    return r;
+}
+static void h_sleep(int ms) {
+    uint64_t w = prof_wait_begin();
+    h_sleep_now(ms);
+    prof_wait_end(w);
+}
 
 // ---- the game's numbers ---------------------------------------------------------------------------------------------
 enum {
@@ -335,8 +349,12 @@ static void ov_connect(SarCpu *c) {
     if (!sa_host(arg_p(c, 1), arg_x(c, 2), &a)) { fail(c, G_EAFNOSUPPORT); return; }
     local_tcp(&f, &a);
     sa_text(text, sizeof text, &a);
-    if (connect(f.s, (const struct sockaddr *)&a, sizeof a) != 0) {
-        int e = game_errno(h_err());
+    uint64_t w = f.nonblock ? 0 : prof_wait_begin();   // a blocking connect waits for the peer
+    int failed = connect(f.s, (const struct sockaddr *)&a, sizeof a) != 0;
+    int he = failed ? h_err() : 0;
+    if (!f.nonblock) prof_wait_end(w);
+    if (failed) {
+        int e = game_errno(he);
 #ifdef _WIN32
         if (e == G_EAGAIN) e = G_EINPROGRESS;   // Winsock's WSAEWOULDBLOCK for a non-blocking connect
 #endif
@@ -362,8 +380,11 @@ static void ov_accept(SarCpu *c) {
     struct sockaddr_in a;
     HLen alen = sizeof a;
     memset(&a, 0, sizeof a);
+    uint64_t w = f.nonblock ? 0 : prof_wait_begin();   // a blocking accept waits for a peer
     HSock s = accept(f.s, (struct sockaddr *)&a, &alen);
-    if (s == H_NONE) { fail_host(c); return; }
+    int he = s == H_NONE ? h_err() : 0;
+    if (!f.nonblock) prof_wait_end(w);
+    if (s == H_NONE) { fail(c, game_errno(he)); return; }
     h_nonblock(s, 0);   // Winsock hands the listener's mode on; the game's rule is Linux's (blocking until it says)
     int fd = fd_new(K_SOCK, s, 1, 0);
     if (fd < 0) { h_close(s); fail(c, G_EMFILE); return; }
@@ -487,22 +508,28 @@ static int64_t do_recv(const Fd *f, void *buf, uint64_t len, int flags, struct s
     if ((flags & G_MSG_DONTWAIT) && !f->nonblock && !ready_now(f->s, H_POLLIN)) { *err = G_EAGAIN; return -1; }
     HLen alen = sizeof *from;
     memset(from, 0, sizeof *from);
+    uint64_t w = f->nonblock ? 0 : prof_wait_begin();   // a blocking socket waits for data
     int n = (int)recvfrom(f->s, buf, io_len(len), hf, (struct sockaddr *)from, &alen);
+    int he = n < 0 ? h_err() : 0;
+    if (!f->nonblock) prof_wait_end(w);
     *got_from = n >= 0 && alen >= (HLen)sizeof *from && from->sin_family == AF_INET;
     if (n < 0) {
 #ifdef _WIN32
-        if (h_err() == WSAEMSGSIZE) { *got_from = from->sin_family == AF_INET; return io_len(len); }   // a datagram cut short
+        if (he == WSAEMSGSIZE) { *got_from = from->sin_family == AF_INET; return io_len(len); }   // a datagram cut short
 #endif
-        *err = game_errno(h_err());
+        *err = game_errno(he);
         return -1;
     }
     return n;
 }
 static int64_t do_send(const Fd *f, const void *buf, uint64_t len, int flags, const struct sockaddr_in *to, int *err) {
     if ((flags & G_MSG_DONTWAIT) && !f->nonblock && !ready_now(f->s, H_POLLOUT)) { *err = G_EAGAIN; return -1; }
+    uint64_t w = f->nonblock ? 0 : prof_wait_begin();   // a blocking socket waits for room
     int n = to ? (int)sendto(f->s, buf, io_len(len), H_NOSIGNAL, (const struct sockaddr *)to, sizeof *to)
                : (int)send(f->s, buf, io_len(len), H_NOSIGNAL);
-    if (n < 0) { *err = game_errno(h_err()); return -1; }
+    int he = n < 0 ? h_err() : 0;
+    if (!f->nonblock) prof_wait_end(w);
+    if (n < 0) { *err = game_errno(he); return -1; }
     return n;
 }
 // A datagram socket bound to the host's network address cannot send to the loopback (Winsock: WSAEADDRNOTAVAIL), and
@@ -982,7 +1009,10 @@ static int resolve_host(const char *node, const char *service, int flags, int so
     snprintf(netsock_test_service, sizeof netsock_test_service, "%s", service ? service : "(null)");
 #endif
     if (literal_only()) hints.ai_flags |= AI_NUMERICHOST;
-    return getaddrinfo(node, service, &hints, res);
+    uint64_t w = prof_wait_begin();   // the host's resolver: a name is a question to a DNS server
+    int r = getaddrinfo(node, service, &hints, res);
+    prof_wait_end(w);
+    return r;
 }
 enum { GAI_SIZE = 0x30, GAI_MAX = 16 };
 static const char kGaiMagic[8] = "SFMPgai";
@@ -1325,7 +1355,7 @@ int netsock_install(void) {
     atomic_store(&g_resolved, 0);
     int n = 0;
     for (int i = 0; i < N_NET; i++) {
-        if (g_api->override_symbol(kNet[i].name, kNet[i].fn)) n++;
+        if (g_api->override_symbol(kNet[i].name, prof_wrap(kNet[i].name, NULL, kNet[i].fn))) n++;
         else sfmp_trace("net: %s not overridden (the runtime refused it)", kNet[i].name);
     }
     g_installed = 1;

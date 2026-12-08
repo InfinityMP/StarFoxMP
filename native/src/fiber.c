@@ -64,6 +64,7 @@ static void fiber_loaded(void *user) {
 }
 
 int fiber_install(void) {
+    // not timed (prof.c): a switch comes back when the fiber is resumed, which says nothing of the time spent here
     if (!g_api->override_symbol(SWITCH_SYM, ov_switch_to_fiber)) {
         sfmp_log("fiber: override of nn::os::SwitchToFiber refused");
         return 0;

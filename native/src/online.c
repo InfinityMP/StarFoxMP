@@ -466,8 +466,16 @@ static uint64_t find_flow(void) {   // mask 0x7113077640, games at 0x7113077648 
     }
     return 0;
 }
+static void state_frame_run(uint64_t frame);
 static void state_frame(SarCpu *c, uint64_t frame, void *user) {
     (void)c; (void)user;
+    static int prof = -2;
+    if (prof == -2) prof = prof_id("the mod's state log (each frame)");
+    ProfScope timed = prof_enter(prof);
+    state_frame_run(frame);
+    prof_leave(&timed, 0);
+}
+static void state_frame_run(uint64_t frame) {
     if (frame % 60) return;
     uint64_t p = atomic_load(&g_platform);
     if (!p) return;
@@ -560,8 +568,16 @@ static void guest_str(uint64_t a, char *out, size_t cap) {
     for (; i + 1 < cap; i++) { uint8_t ch = rd8(a + i); if (!ch) break; out[i] = ch >= 0x20 && ch < 0x7f ? (char)ch : '?'; }
     out[i] = '\0';
 }
+static void party_frame_run(SarCpu *c);
 static void party_frame(SarCpu *c, uint64_t frame, void *user) {
     (void)frame; (void)user;
+    static int prof = -2;
+    if (prof == -2) prof = prof_id("the mod's party roster (each frame)");
+    ProfScope timed = prof_enter(prof);
+    party_frame_run(c);
+    prof_leave(&timed, 0);
+}
+static void party_frame_run(SarCpu *c) {
     uint64_t p = atomic_load(&g_platform);
     if (!p || !rd32(p + 0x28)) return;   // signed in
     static int said_self;
@@ -684,7 +700,7 @@ static void ov_flow_in_results(SarCpu *c) {
 
 void online_hook_game_log(void) {
     if (!g_api->override_address) return;
-    int ok = g_api->override_address(GAME_LOG_ADDR, ov_game_log);
+    int ok = g_api->override_address(GAME_LOG_ADDR, prof_wrap("the game's log", "passed on", ov_game_log));
     sfmp_log("online: the game's log %s (debug mode)", ok ? "hooked" : "not hooked");
 }
 
@@ -786,32 +802,45 @@ static void resolve_events(void *user) {
         sfmp_log("online: nn::os system events not found in the sdk: the account and clock tasks will fail");
 }
 
-// Frame hitches (online mode): a frame over 40 ms of host time is logged (at most one line a second) with the mod's
-// log lines written meanwhile, so a stutter can be told apart from the debug trace's own cost.
+// Frame hitches (online mode): a frame over 40 ms of host time is logged (at most one report a second) with the mod's
+// log lines written meanwhile, and where the time went: the mod's functions the game called during that frame, per
+// thread, with the time each spent waiting (prof.c). An example, a sign-in that waits for the seat's ticket:
+//   hitch: frame 5231 took 212.4 ms (3 slow frames, worst 280.1 ms, since the last report; 12 log lines in it)
+//   hitch:   log writes: 1.3 ms (0.9 ms on the frame thread)
+//   hitch:   frame thread 14380: 205.3 ms in 9 calls of the mod's functions (200.1 ms waiting): nn::account::Load
+//            NetworkServiceAccountIdTokenCache x1 200.2 ms (longest 200.2, waiting 200.1, caller 0x710f123456); ...
+//   hitch:   thread 9120: 180.0 ms in 2 calls of the mod's functions (179.9 ms waiting): poll x2 180.0 ms (...)
+// A frame thread line with little time in it says the hitch is not in the mod's functions on that thread.
 static void hitch_frame(SarCpu *c, uint64_t frame, void *user) {
     (void)c; (void)user;
-    static uint64_t last_ms, last_report, worst, slow;
+    static uint64_t last_ticks, last_report, slow;
+    static double worst;
     static unsigned last_lines;
-    uint64_t now = plat_ms();
+    static char where[6000];
+    uint64_t now = prof_ticks();
     unsigned lines = sfmp_log_lines();
-    if (last_ms) {
-        uint64_t dt = now - last_ms;
-        if (dt > 40) {
-            slow++;
-            if (dt > worst) worst = dt;
-            if (now - last_report >= 1000) {
-                sfmp_log("hitch: frame %llu took %llu ms (%llu slow frames, worst %llu ms, since the last report; %u log lines in it)",
-                         (unsigned long long)frame, (unsigned long long)dt, (unsigned long long)slow,
-                         (unsigned long long)worst, lines - last_lines);
-                last_report = now;
-                slow = worst = 0;
-            }
-        }
+    double dt = last_ticks ? prof_ms(now - last_ticks) : 0.0;
+    int report = 0;
+    if (dt > 40.0) {
+        slow++;
+        if (dt > worst) worst = dt;
+        report = !last_report || prof_ms(now - last_report) >= 1000.0;
     }
-    last_ms = now;
+    prof_frame(report ? where : NULL, sizeof where);   // every frame: the numbers are one frame's
+    if (report) {
+        sfmp_log("hitch: frame %llu took %.1f ms (%llu slow frames, worst %.1f ms, since the last report; %u log lines in it)",
+                 (unsigned long long)frame, dt, (unsigned long long)slow, worst, lines - last_lines);
+        for (char *line = where, *end; (end = strchr(line, '\n')) != NULL; line = end + 1) {
+            *end = 0;
+            sfmp_log("hitch:   %s", line);
+        }
+        last_report = now;
+        slow = 0;
+        worst = 0.0;
+    }
+    last_ticks = now;
     last_lines = sfmp_log_lines();
 }
-
 int online_install(void) {
     if (!load_ca(g_cfg.ca_file)) {
         sfmp_log("online: no lobby CA at %s: staying offline (the game would trust nothing)", g_cfg.ca_file);
@@ -821,19 +850,19 @@ int online_install(void) {
     atomic_store(&g_lobby_fixed, 0);
     int n = 0;
     for (int i = 0; i < N_REGS; i++) {
-        if (g_api->override_symbol(kRegs[i].name, kWrapped[i])) n++;
+        if (g_api->override_symbol(kRegs[i].name, prof_wrap(kRegs[i].name, NULL, kWrapped[i]))) n++;
         else sfmp_log("online: override of %s refused", kRegs[i].name);
     }
     if (g_api->on_guest_frame) g_api->on_guest_frame(hitch_frame, NULL);
     g_api->on_game_loaded(resolve_events, NULL);
     if (g_api->override_address) {
-        int ok = g_api->override_address(CVAR_GET_ADDR, ov_cvar_get);
+        int ok = g_api->override_address(CVAR_GET_ADDR, prof_wrap("the game's cvar read", "passed on", ov_cvar_get));
         int hooked = g_api->is_hooked ? g_api->is_hooked(CVAR_GET_ADDR) : -1;
         sfmp_log("online: the game's cvar read %s%s", ok ? "overridden" : "not overridden",
                  hooked == 0 ? " (but not a build-time hook in this build: rebuild with the mod's hooks.txt)" : "");
     }
     if (g_api->override_address) {
-        int ok = g_api->override_address(FLOW_IN_RESULTS_ADDR, ov_flow_in_results);
+        int ok = g_api->override_address(FLOW_IN_RESULTS_ADDR, prof_wrap("the netgameflow's match-over callback", "passed on", ov_flow_in_results));
         sfmp_log("online: the netgameflow's match-over callback %s", ok ? "overridden" : "not overridden");
     }
     if (g_api->on_guest_frame) g_api->on_guest_frame(party_frame, NULL);
@@ -841,7 +870,7 @@ int online_install(void) {
         online_hook_game_log();
         if (g_api->on_guest_frame) g_api->on_guest_frame(state_frame, NULL);
         if (g_api->override_address)
-            sfmp_log("online: net.get_lobby_members %s (debug mode)", g_api->override_address(GET_MEMBERS_ADDR, ov_get_members) ? "traced" : "not traced");
+            sfmp_log("online: net.get_lobby_members %s (debug mode)", g_api->override_address(GET_MEMBERS_ADDR, prof_wrap("net.get_lobby_members", "passed on", ov_get_members)) ? "traced" : "not traced");
     }
     sfmp_log("online: %d of %d overrides, lobby %s:%u, CA %u bytes, account %#llx", n, N_REGS, g_cfg.server,
              (unsigned)g_cfg.port, (unsigned)g_ca_len, (unsigned long long)account_id());

@@ -45,6 +45,9 @@ unsigned sfmp_log_lines(void) { return (unsigned)g_lines; }
 
 static void vwrite(int runtime, const char *fmt, va_list ap) {
     char line[2048];
+    static int prof = -2;   // the time spent here, for the frame-hitch report (prof.c)
+    if (prof == -2) prof = prof_id(PROF_LOG);
+    ProfScope timed = prof_enter(prof);
     g_lines++;
     vsnprintf(line, sizeof line, fmt, ap);
     if (runtime && g_api && g_api->log) g_api->log("%s", line);
@@ -56,6 +59,7 @@ static void vwrite(int runtime, const char *fmt, va_list ap) {
         fflush(g_file);
     }
     UNLOCK();
+    prof_leave(&timed, 0);
 }
 
 void sfmp_log(const char *fmt, ...) {

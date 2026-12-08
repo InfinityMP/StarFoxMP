@@ -67,6 +67,27 @@ static inline void ret_x(SarCpu *c, uint64_t v) { c->x[0] = v; }
 uint64_t sfmp_sym(const char *name);
 unsigned sfmp_log_lines(void);     // log.c: lines written so far
 
+// prof.c: the time spent in the mod's functions, per thread and per frame, for the frame-hitch report (online.c)
+typedef struct ProfScope { int id; void *table; uint64_t start, waited; } ProfScope;
+// fn timed under name (the function to install in fn's place; fn itself when the table is full). tag: a note shown
+// after the name in a report (NULL: none). name and tag are kept, not copied.
+SarGuestFn prof_wrap(const char *name, const char *tag, SarGuestFn fn);
+// A stretch of the mod's own code, timed under name: id = prof_id(name) once, then prof_enter / prof_leave around it
+// (caller: 0). An id of -1 (the table is full) times nothing.
+int prof_id(const char *name);
+ProfScope prof_enter(int id);
+void prof_leave(const ProfScope *s, uint64_t caller);
+// Around a call that blocks the thread on purpose (a poll with a timeout, a blocking recv, a sleep): the timed
+// function it happens in shows the time as waiting.
+uint64_t prof_wait_begin(void);
+void prof_wait_end(uint64_t began);
+// The frame thread, once a frame: the numbers since the last call are dropped, or written to out when it is given
+// (lines ending in '\n': the log writes, the frame thread, the busiest other threads). Returns the text's length.
+size_t prof_frame(char *out, size_t cap);
+uint64_t prof_ticks(void);         // the host's monotonic clock, in its own unit
+double prof_ms(uint64_t ticks);    // a difference of two prof_ticks, in milliseconds
+#define PROF_LOG "log write"       // the log's own entry (log.c), which a report sums apart
+
 // nettrace.c: the debug hook. Installs its logging overrides (trace and online modes). Returns how many.
 int nettrace_install(void);
 // online.c: the redirection to a lobby (online mode). Returns how many overrides, -1 when it cannot go online.

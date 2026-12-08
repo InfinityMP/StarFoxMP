@@ -5,6 +5,7 @@
 //   python native/build_plugin.py --test
 #include "../src/sfmp.h"
 #include "../src/sar_ui.h"
+#include "../src/common/plat.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -1591,6 +1592,74 @@ static void test_ui(void) {
     if (g_ui_close) g_ui_close(NULL);
 }
 
+// ---- prof.c: where a slow frame's time went ---------------------------------------------------------------------------
+static void prof_slow(SarCpu *c) {   // an override that blocks, as a poll with a timeout does
+    uint64_t w = prof_wait_begin();
+    plat_sleep_ms(30);
+    prof_wait_end(w);
+    c->x[0] = 5;
+}
+static void prof_quick(SarCpu *c) { c->x[0] = 6; }
+static volatile int g_prof_done;
+static void prof_thread(void *arg) {
+    SarCpu c;
+    memset(&c, 0, sizeof c);
+    c.x[30] = 0x7100002222ull;
+    ((SarGuestFn)arg)(&c);
+    g_prof_done = 1;
+}
+static void test_prof(void) {
+    static char out[6000];
+    static const char kNick[] = "_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE";
+    SarGuestFn slow = prof_wrap(kNick, NULL, prof_slow), quick = prof_wrap("poll", "passed on", prof_quick);
+    CHECK(slow != prof_slow && quick != prof_quick && slow != quick);
+    CHECK(prof_wrap(kNick, NULL, prof_slow) == slow);   // the same function under the same name: the same entry
+    CHECK(prof_wrap("poll", NULL, NULL) == NULL);
+    prof_frame(NULL, 0);                                // what the tests before this one left
+    SarCpu c;
+    memset(&c, 0, sizeof c);
+    c.x[30] = 0x7100001111ull;
+    slow(&c);
+    CHECK(c.x[0] == 5);                                 // the override itself ran, on the same SarCpu
+    slow(&c);
+    quick(&c);
+    CHECK(c.x[0] == 6);
+    sfmp_log("prof: a line in the frame");
+    g_prof_done = 0;
+    CHECK(plat_thread_start(prof_thread, (void *)slow));
+    for (int i = 0; i < 5000 && !g_prof_done; i++) plat_sleep_ms(1);
+    plat_sleep_ms(20);                                  // the thread's call has returned and is counted
+    size_t n = prof_frame(out, sizeof out);
+    CHECK(n > 0 && n == strlen(out) && out[n - 1] == '\n');
+    CHECK(!strncmp(out, "log writes: ", 12));
+    char *mine = strstr(out, "frame thread "), *other = strstr(out, "\nthread ");
+    CHECK(mine && other && mine < other);
+    if (mine && other) {
+        *other++ = 0;   // the frame thread's line, then the other thread's
+        double total = 0, waiting = 0;
+        unsigned calls = 0;
+        const char *at = strstr(mine, ": ");
+        CHECK(at && sscanf(at, ": %lf ms in %u calls of the mod's functions (%lf ms waiting)", &total, &calls, &waiting) == 3);
+        CHECK(calls == 3 && waiting >= 50.0 && total >= waiting && total < 5000.0);
+        // the slowest first, by its readable name, with the caller of its longest call; the tag of a call passed on
+        const char *a = strstr(mine, "nn::account::GetNickname x2 "), *b = strstr(mine, "poll [passed on] x1 ");
+        CHECK(a && b && a < b);
+        CHECK(a && strstr(a, "waiting ") && strstr(a, "caller 0x7100001111") && strstr(a, "caller 0x7100001111") < b);
+        CHECK(b && !strstr(b, "waiting "));
+        CHECK(!strstr(mine, PROF_LOG));   // the log's own time is the first line's
+        CHECK(strstr(other, "nn::account::GetNickname x1 ") && strstr(other, "caller 0x7100002222"));
+        CHECK(sscanf(strstr(other, ": "), ": %lf ms in %u calls", &total, &calls) == 2 && calls == 1 && total >= 25.0);
+    }
+    // one frame's numbers: the next frame starts empty
+    n = prof_frame(out, sizeof out);
+    CHECK(strstr(out, "frame thread ") && strstr(out, "no time in the mod's functions") && !strstr(out, "\nthread "));
+    // a small buffer is filled, not overrun
+    slow(&c);
+    char small[40];
+    n = prof_frame(small, sizeof small);
+    CHECK(n < sizeof small && strlen(small) == n);
+}
+
 int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
     g_hooks_path = argc > 2 ? argv[2] : NULL;
     test_hostmap();
@@ -1609,6 +1678,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     test_invite_parse();
     test_old_runtime();
     test_crypto();
+    test_prof();
     sfmp_log_close();
     printf("test_plugin: %d checks, %d failures\n", checks, failures);
     return failures != 0;

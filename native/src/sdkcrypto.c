@@ -502,13 +502,17 @@ enum { N_CRYPTO = sizeof kCrypto / sizeof kCrypto[0] };
 
 int sdkcrypto_count(void) { return N_CRYPTO; }
 const char *sdkcrypto_name(int i) { return i >= 0 && i < N_CRYPTO ? kCrypto[i].name : NULL; }
-SarGuestFn sdkcrypto_fn(int i) { return i >= 0 && i < N_CRYPTO ? kCrypto[i].fn : i == N_CRYPTO ? ov_gf_mul : NULL; }
+// as installed: timed (prof.c)
+static const char kGfMulName[] = "the sdk's GHASH multiply";
+SarGuestFn sdkcrypto_fn(int i) {
+    return i >= 0 && i < N_CRYPTO ? prof_wrap(kCrypto[i].name, NULL, kCrypto[i].fn) : i == N_CRYPTO ? prof_wrap(kGfMulName, NULL, ov_gf_mul) : NULL;
+}
 
 int sdkcrypto_install(void) {
     tables();
     int n = 0, unhooked = 0;
     for (int i = 0; i < N_CRYPTO; i++) {
-        if (!g_api->override_symbol(kCrypto[i].name, kCrypto[i].fn)) {
+        if (!g_api->override_symbol(kCrypto[i].name, sdkcrypto_fn(i))) {
             sfmp_log("crypto: override of %s refused", kCrypto[i].name);
             continue;
         }
@@ -526,7 +530,7 @@ int sdkcrypto_install(void) {
         static const uint32_t kHead[2] = {0x4e080402, 0x4e080423};   // dup v2.2d, v0.d[0]; dup v3.2d, v1.d[0]
         uint64_t a = sdk + SDK_GF_MUL_OFFSET;
         if (!memcmp(sar_guest_ptr(a), kHead, sizeof kHead)) {
-            mul = g_api->override_address(a, ov_gf_mul);
+            mul = g_api->override_address(a, sdkcrypto_fn(N_CRYPTO));
             if (mul && g_api->is_hooked && !g_api->is_hooked(a)) unhooked++;
         } else {
             sfmp_log("crypto: the sdk's GHASH multiply is not at sdk+%#llx in this build: GCM would trap",
