@@ -88,6 +88,13 @@ int online_set_lobby(const char *host, uint16_t port);
 int features_debug_mode(void);
 void features_start(void);
 void features_exit(void);
+void features_debug_set(int on);          // the setting debug, and the trace's volume at once
+const char *features_discord(void);       // the Discord invitation's address ("" when there is none)
+void features_updates_begin(void);        // the update module started, whatever the setting update says (the page)
+void features_bug_report(void *out);      // BugReportOut *: the zip is written now (slow: a worker's job)
+// ui.c: the mod's page in the runtime's menu (extension "ui"). 1 registered; 0 on a runtime without the extension.
+int ui_start(void);
+int ui_discord_ask(const char *url);      // the first start's question; 1 asked, 0 without the extension's ask
 // autopilot.c: development input from <mod_dir>/autopilot-<N>.txt (setting autopilot = 1)
 void autopilot_install(void);
 int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)
@@ -95,6 +102,10 @@ int seat_ticket_wait(int ms);      // 1 once the seat's ticket is in g_cfg.ticke
 void seat_stop(void);
 int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap);   // 1 once seated
 int seat_gamertag(char *out, size_t cap);   // 1 and the gamertag when the account has one (a seat server and pin_name)
+enum { SEAT_NONE, SEAT_WAITING, SEAT_SEATED, SEAT_REFUSED };
+int seat_status(char *base, size_t bcap, char *name, size_t ncap);   // SEAT_*, with the seat server and the gamertag
+int seat_friend_add(const char *name);             // 1: the gamertag is asked (or its request accepted) right away
+int seat_friend_result(char *out, size_t cap);     // 1 and how the last friend request went
 // invite.c: game invitations between friends through the seat server
 #define INVITE_DATA_MAX 0x100
 int invite_start(void);

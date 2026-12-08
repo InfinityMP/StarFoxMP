@@ -1,5 +1,5 @@
-// MKWMP's player-facing features, wired without pages: until SpaceAnimalsRecomp offers extension("ui", 1), each is
-// driven by a setting in mod-settings/starfoxmp.ini and answers with a notice and a line in starfoxmp.log.
+// MKWMP's player-facing features. Each is driven by a setting in mod-settings/starfoxmp.ini and answers with a notice
+// and a line in starfoxmp.log; where SpaceAnimalsRecomp offers extension("ui", 1), ui.c shows the same on a page.
 //
 //   debug = 1          debug mode: every traced call in the log (verbose), online or not
 //   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
@@ -24,7 +24,7 @@
 #define DISCORD_INVITE "https://discord.gg/CE4yubxBR4"
 #define ISSUE_HINT "https://github.com/InfinityMP/starfoxmp/issues/new"
 
-static int g_core;
+static int g_core, g_updates;
 
 static int set_get(const char *key, char *out, size_t cap) {
     return g_api->setting_get && g_api->setting_get(key, out, cap);
@@ -81,6 +81,21 @@ static void update_found(const char *latest) {
 }
 
 int features_debug_mode(void) { return is("debug", "1"); }
+// The trace reads g_cfg.verbose at every call, so the page's toggle counts at once; off goes back to `verbose`.
+void features_debug_set(int on) {
+    host_set(NULL, "debug", on ? "1" : "0");
+    g_cfg.verbose = on || is("verbose", "1");
+    sfmp_log("debug mode %s", on ? "on" : "off");
+}
+const char *features_discord(void) { return DISCORD_INVITE; }
+
+void features_updates_begin(void) {
+    if (g_updates || !g_core) return;
+    g_updates = 1;
+    update_set_quit(g_api->quit);
+    update_on_found(update_found);
+    update_start(SFMP_VERSION, g_api->mod_dir, ONLINE_HOST_GAME);
+}
 
 void features_start(void) {
     OnlineHost host = {0};
@@ -97,17 +112,16 @@ void features_start(void) {
         servers_refresh();
     }
 
+    g_updates = 0;
     if (!is("update", "off")) {
-        update_set_alpha(is("update_channel", "alpha"));
-        update_set_quit(g_api->quit);
-        update_on_found(update_found);
-        update_start(SFMP_VERSION, g_api->mod_dir, ONLINE_HOST_GAME);
+        features_updates_begin();   // reads update_channel
         update_check_once();
     }
 
     if (DISCORD_INVITE[0] && !is("discord_shown", "1")) {
         sfmp_log("community: join StarFoxMP's Discord at %s", DISCORD_INVITE);
         if (g_api->notice) g_api->notice("StarFoxMP: join the community on Discord, " DISCORD_INVITE, 10);
+        ui_discord_ask(DISCORD_INVITE);   // and, with the runtime's menu, a question there (F1)
         host_set(NULL, "discord_shown", "1");
     }
 }
@@ -136,7 +150,9 @@ static void report_runtime(void) {
     bugreport_set_runtime(&rt);
 }
 
-static void bug_report(void) {
+void features_bug_report(void *result) {
+    BugReportOut *out = result;
+    memset(out, 0, sizeof *out);
     report_runtime();
     const char *game = g_api->cfg_get ? g_api->cfg_get("RECOMP_GAME_DIR") : NULL;
     char gamedir[512];
@@ -155,12 +171,22 @@ static void bug_report(void) {
     in.mod_version = SFMP_VERSION;
     in.recomp_version = g_api->port_version;
     in.network = network;
-    in.secrets[0] = g_cfg.ticket[0] ? g_cfg.ticket : NULL;
+    char pin[16] = "";
+    set_get("pin", pin, sizeof pin);
+    int ns = 0;
+    if (g_cfg.ticket[0]) in.secrets[ns++] = g_cfg.ticket;
+    if (pin[0]) in.secrets[ns++] = pin;
     in.debug_mode = features_debug_mode();
+    in.in_game = 1;
+    bugreport_make(&in, gamedir, out);
+    if (!out->url[0]) snprintf(out->url, sizeof out->url, "%s", ISSUE_HINT);
+    if (out->ok) sfmp_log("bug report: saved %s (%d files); open %s and attach it", out->zip, out->files, out->url);
+    else sfmp_log("bug report: not saved (%s); open %s", out->why, out->url);
+}
+
+static void bug_report(void) {
     static BugReportOut out;
-    bugreport_make(&in, gamedir, &out);
-    if (out.ok) sfmp_log("bug report: saved %s (%d files); open %s and attach it", out.zip, out.files, out.url);
-    else sfmp_log("bug report: not saved (%s); open %s", out.why, out.url[0] ? out.url : ISSUE_HINT);
+    features_bug_report(&out);
     host_set(NULL, "bug_report", "0");
 }
 

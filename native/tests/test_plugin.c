@@ -4,11 +4,13 @@
 //
 //   python native/build_plugin.py --test
 #include "../src/sfmp.h"
+#include "../src/sar_ui.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static int failures, checks;
 #define CHECK(cond) do { checks++; if (!(cond)) { failures++; fprintf(stderr, "%s:%d: CHECK(%s)\n", __FILE__, __LINE__, #cond); } } while (0)
@@ -30,7 +32,7 @@ const char *chat_name(int i);
 enum { MAX_OV = 256 };
 static struct { char name[256]; SarGuestFn fn; } g_ov[MAX_OV];
 static int g_nov;
-static char g_settings[16][2][512];
+static char g_settings[48][2][512];
 static int g_nsettings;
 static SarGuestFn g_original;   // what call_original runs in this test
 static void (*g_loaded_cb[8])(void *);
@@ -1289,8 +1291,307 @@ static void test_crypto(void) {
     }
 }
 
-int main(int argc, char **argv) {
-    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
+// ---- the fake "ui" extension (sar_ui.h): what the mod registers, and a builder that counts the descriptors, keeps
+// the texts and plays the player (one press, one typed text or one choice per build) --------------------------------
+static SarUiApi g_ui_fake;
+static int g_ui_on;
+static struct { char id[64]; SarUiBuildFn build; void *user; } g_nav[16];
+static int g_nnav, g_npages, g_ntabs, g_nhome, g_nasked, g_invalidated;
+static char g_page_id[64], g_tab_page[64], g_ask_id[64], g_opened_url[2048], g_clip[1100];
+static void (*g_ask_cb)(void *, const char *, int32_t);
+static void (*g_ui_close)(void *);
+static struct { int sections, texts, busy, toggles, choices, text_rows, actions, buttons, cards, lists, items; } g_built;
+static char g_text[16384];
+static const char *g_press, *g_type_id, *g_type_text, *g_choose_id;
+static int g_choose;
+
+static int fu_page(void *ctx, const SarUiPage *p) {
+    (void)ctx;
+    g_npages++;
+    snprintf(g_page_id, sizeof g_page_id, "%s", p->id);
+    return p->size == sizeof *p && p->layout == SAR_UI_LAYOUT_SIDEBAR_CONTENT && p->title != NULL;
+}
+static int fu_nav_item(void *ctx, const SarUiNavItem *n) {
+    (void)ctx;
+    if (g_nnav == 16 || strcmp(n->page, g_page_id) || !n->build || !n->label) return 0;
+    snprintf(g_nav[g_nnav].id, sizeof g_nav[0].id, "%s", n->id);
+    g_nav[g_nnav].build = n->build;
+    g_nav[g_nnav++].user = n->user;
+    return 1;
+}
+static int fu_tab(void *ctx, const SarUiTab *t) {
+    (void)ctx;
+    g_ntabs++;
+    snprintf(g_tab_page, sizeof g_tab_page, "%s", t->page ? t->page : "");
+    return 1;
+}
+static int fu_home_item(void *ctx, const SarUiHomeItem *h) { (void)ctx; (void)h; g_nhome++; return 1; }
+static void fu_invalidate(void *ctx) { (void)ctx; g_invalidated++; }
+static void fu_on_close(void *ctx, void (*cb)(void *), void *user) { (void)ctx; (void)user; g_ui_close = cb; }
+static int fu_open_url(void *ctx, const char *url) { (void)ctx; snprintf(g_opened_url, sizeof g_opened_url, "%s", url); return 1; }
+static int fu_clipboard_set(void *ctx, const char *text) { (void)ctx; snprintf(g_clip, sizeof g_clip, "%s", text); return 1; }
+static int fu_ask(void *ctx, const SarUiAsk *a) {
+    (void)ctx;
+    g_nasked++;
+    snprintf(g_ask_id, sizeof g_ask_id, "%s", a->id);
+    g_ask_cb = a->answer;
+    return a->n_answers >= 1 && a->n_answers <= 4 && a->title && a->text;
+}
+static const void *fk_extension(const char *name, uint32_t version) {
+    return g_ui_on && !strcmp(name, SAR_UI_EXT_NAME) && version == SAR_UI_VERSION ? &g_ui_fake : NULL;
+}
+
+static void keep(const char *s) {
+    size_t n = strlen(g_text);
+    if (s) snprintf(g_text + n, sizeof g_text - n, "%s\n", s);
+}
+static int pressed(const char *id) { return g_press && !strcmp(g_press, id); }
+static void fb_section(const SarUiBuilder *b, const char *t) { (void)b; g_built.sections++; keep(t); }
+static void fb_text(const SarUiBuilder *b, uint32_t tone, const char *t) { (void)b; (void)tone; g_built.texts++; keep(t); }
+static void fb_busy(const SarUiBuilder *b, const char *t) { (void)b; g_built.busy++; keep(t); }
+static int fb_row_toggle(const SarUiBuilder *b, const char *id, const char *label, const char *desc, int *on) {
+    (void)b; (void)label; (void)desc;
+    g_built.toggles++;
+    if (!pressed(id)) return 0;
+    *on = !*on;
+    return 1;
+}
+static int fb_row_choice(const SarUiBuilder *b, const char *id, const char *label, const char *desc, const char *const *names,
+                         int n, int *current) {
+    (void)b; (void)label; (void)desc; (void)names;
+    g_built.choices++;
+    if (!g_choose_id || strcmp(g_choose_id, id) || g_choose >= n) return 0;
+    *current = g_choose;
+    return 1;
+}
+static int fb_row_text(const SarUiBuilder *b, const char *id, const char *label, const char *hint, char *buf, int cap,
+                       uint32_t flags) {
+    (void)b; (void)label; (void)hint; (void)flags;
+    g_built.text_rows++;
+    if (!g_type_id || strcmp(g_type_id, id)) return 0;
+    snprintf(buf, (size_t)cap, "%s", g_type_text);
+    return 1;
+}
+static int fb_row_text2(const SarUiBuilder *b, const char *id, const char *label, const char *hint, char *buf, int cap,
+                        const SarUiTextRule *rule) {
+    return fb_row_text(b, id, label, hint, buf, cap, rule ? rule->flags : 0);
+}
+static int fb_row_action(const SarUiBuilder *b, const char *id, const char *label, const char *value, const char *desc) {
+    (void)b; (void)label; (void)value; (void)desc;
+    g_built.actions++;
+    return pressed(id);
+}
+static int fb_button(const SarUiBuilder *b, const char *id, const char *label, uint32_t style) {
+    (void)b; (void)style;
+    g_built.buttons++;
+    keep(label);
+    return pressed(id);
+}
+static int fb_card(const SarUiBuilder *b, const char *id, const char *title, const char *text, const SarUiIcon *icon, uint32_t tone) {
+    (void)b; (void)icon; (void)tone;
+    g_built.cards++;
+    keep(title); keep(text);
+    return pressed(id);
+}
+static void fb_list_begin(const SarUiBuilder *b, const char *id, const char *empty) { (void)b; (void)id; (void)empty; g_built.lists++; }
+static int fb_list_item(const SarUiBuilder *b, const char *id, const char *title, const char *detail, const SarUiIcon *icon,
+                        int32_t badge, const char *const *actions, int n) {
+    (void)b; (void)detail; (void)icon; (void)badge; (void)actions; (void)n;
+    g_built.items++;
+    keep(title);
+    return pressed(id) ? 2 : 0;
+}
+static int fb_list_item2(const SarUiBuilder *b, const SarUiListItem *it) {
+    return fb_list_item(b, it->id, it->title, it->detail, NULL, 0, it->actions, it->n_actions);
+}
+static void fb_list_end(const SarUiBuilder *b) { (void)b; }
+static int fb_ask(const SarUiBuilder *b, const char *id, const char *title, const char *text, const char *const *answers, int n,
+                  uint32_t style) {
+    (void)b; (void)id; (void)title; (void)text; (void)answers; (void)n; (void)style;
+    return -1;
+}
+
+// One build of the page's entry `id`, as the runtime does each frame; what the player did is used up by it.
+static void ui_build(const char *id, int opened) {
+    SarUiBuilder b = {0};
+    b.size = sizeof b; b.host = SAR_UI_HOST_GAME; b.scale = 1; b.opened = opened; b.language = "en";
+    b.section = fb_section; b.text = fb_text; b.busy = fb_busy;
+    b.row_toggle = fb_row_toggle; b.row_choice = fb_row_choice; b.row_text = fb_row_text; b.row_text2 = fb_row_text2;
+    b.row_action = fb_row_action; b.button = fb_button; b.card = fb_card;
+    b.list_begin = fb_list_begin; b.list_item = fb_list_item; b.list_item2 = fb_list_item2; b.list_end = fb_list_end;
+    b.ask = fb_ask;
+    memset(&g_built, 0, sizeof g_built);
+    g_text[0] = 0;
+    int found = 0;
+    for (int i = 0; i < g_nnav; i++)
+        if (!strcmp(g_nav[i].id, id)) { found = 1; g_nav[i].build(&b, g_nav[i].user); }
+    CHECK(found);
+    g_press = g_type_id = g_type_text = g_choose_id = NULL;
+}
+
+static void ui_reset(void) {
+    reset();
+    g_api_fake.extension = fk_extension;
+    g_api_fake.cfg_get = fk_cfg_get_gamedir;
+    memset(&g_ui_fake, 0, sizeof g_ui_fake);
+    g_ui_fake.size = sizeof g_ui_fake;
+    g_ui_fake.version = SAR_UI_VERSION;
+    g_ui_fake.host = SAR_UI_HOST_GAME;
+    g_ui_fake.page = fu_page; g_ui_fake.nav_item = fu_nav_item; g_ui_fake.tab = fu_tab; g_ui_fake.home_item = fu_home_item;
+    g_ui_fake.invalidate = fu_invalidate; g_ui_fake.on_close = fu_on_close;
+    g_ui_fake.open_url = fu_open_url; g_ui_fake.clipboard_set = fu_clipboard_set; g_ui_fake.ask = fu_ask;
+    g_ui_on = 1;
+    g_nnav = g_npages = g_ntabs = g_nhome = g_nasked = g_invalidated = 0;
+    g_page_id[0] = g_tab_page[0] = g_ask_id[0] = g_opened_url[0] = g_clip[0] = 0;
+    g_ask_cb = NULL; g_ui_close = NULL;
+    set("mode", "trace");
+}
+
+// ui.c: the page is registered where the runtime has the "ui" extension, each section builds, and what the player
+// does on it reaches the settings and the modules; without the extension the mod loads as before.
+int seat_friend_add(const char *name);
+static void test_ui(void) {
+#ifdef _WIN32
+    _putenv("SFMP_UPDATE_API=http://127.0.0.1:9");   // no release list from GitHub, whatever a test presses
+#else
+    setenv("SFMP_UPDATE_API", "http://127.0.0.1:9", 1);
+#endif
+    // a first start: the page, its five sections, the tab; and the Discord question
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("mode", "trace");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(g_npages == 1 && !strcmp(g_page_id, "options") && g_nnav == 5);
+    CHECK(g_ntabs == 1 && !strcmp(g_tab_page, "options") && g_nhome == 1 && g_ui_close != NULL);
+    CHECK(g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
+    CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+    if (g_ask_cb) {
+        g_ask_cb(NULL, "discord", -1);   // dismissed: nothing opens
+        CHECK(g_opened_url[0] == 0);
+        g_ask_cb(NULL, "discord", 0);
+        CHECK(strstr(g_opened_url, "discord.gg/CE4yubxBR4") != NULL);
+    }
+    static const char *const kEntries[] = {"online", "debug", "bug", "updates", "community"};
+    for (int i = 0; i < 5; i++) {
+        ui_build(kEntries[i], 1);
+        CHECK(g_built.sections >= 1 && g_built.texts + g_built.busy >= 1);
+    }
+
+    // Online: the state, the account's rows, the server list, friends
+    ui_build("online", 1);
+    CHECK(strstr(g_text, "Online play is off") != NULL);
+    CHECK(g_built.sections == 3 && g_built.text_rows == 5 && g_built.lists == 1 && g_built.toggles == 2);
+    g_type_id = "online.tag"; g_type_text = "FoxMcCloud";
+    ui_build("online", 0);
+    CHECK(setting_is("pin_name", "FoxMcCloud") && setting_is("pin", ""));
+    g_type_id = "online.tag"; g_type_text = "x";       // no gamertag: refused, the setting stays
+    ui_build("online", 0);
+    CHECK(setting_is("pin_name", "FoxMcCloud") && strstr(g_text, "3 to 16") != NULL);
+    g_type_id = "online.pin"; g_type_text = "123456";
+    ui_build("online", 0);
+    CHECK(setting_is("pin", "123456"));
+    g_press = "online.mode";
+    ui_build("online", 0);
+    CHECK(setting_is("mode", "online"));
+    g_type_id = "friend.name"; g_type_text = "Falco";
+    ui_build("online", 0);
+    g_press = "friend.add";                             // no account runs in this test: said, nothing queued
+    ui_build("online", 0);
+    CHECK(strstr(g_text, "Friends need an account") != NULL && seat_friend_add("Falco") == 0);
+    g_type_id = "servers.addr"; g_type_text = "http://127.0.0.1:9";   // nothing listens there
+    ui_build("online", 0);
+    g_press = "servers.check";
+    ui_build("online", 0);
+    ui_build("online", 0);
+    CHECK(strstr(g_text, "Asking the server") != NULL || strstr(g_text, "did not answer") != NULL);
+
+    // Debug mode: the setting and the trace's volume, at once, both ways
+    g_press = "debug.on";
+    ui_build("debug", 1);
+    CHECK(setting_is("debug", "1") && g_cfg.verbose == 1 && features_debug_mode() == 1);
+    g_press = "debug.on";
+    ui_build("debug", 0);
+    CHECK(setting_is("debug", "0") && g_cfg.verbose == 0);
+
+    // Report a bug: the worker writes the zip, the page says where, the issue page opens
+    g_press = "bug.make";
+    ui_build("bug", 1);
+    for (int i = 0; i < 400 && !strstr(g_text, "Saved ") && !strstr(g_text, "not saved"); i++) {
+        usleep(50000);
+        ui_build("bug", 0);
+    }
+    CHECK(strstr(g_text, "Saved starfoxmp-bug-") != NULL && g_invalidated >= 1);
+    g_press = "bug.issue";
+    ui_build("bug", 0);
+    CHECK(strstr(g_opened_url, "github.com/InfinityMP/starfoxmp/issues/new") != NULL);
+    g_press = "bug.copy";
+    ui_build("bug", 0);
+    CHECK(strstr(g_clip, "starfoxmp-bug-") != NULL);
+
+    // Updates: the version, the channel and the mode's settings; a development build has nothing to check
+    ui_build("updates", 1);
+    CHECK(strstr(g_text, "StarFoxMP " SFMP_VERSION) != NULL && g_built.choices == 2 && strstr(g_text, "Check now") != NULL);
+    g_choose_id = "update.channel"; g_choose = 1;
+    ui_build("updates", 0);
+    CHECK(setting_is("update_channel", "alpha"));
+    g_choose_id = "update.mode"; g_choose = 2;
+    ui_build("updates", 0);
+    CHECK(setting_is("update", "install"));
+    g_choose_id = "update.mode"; g_choose = 0;
+    ui_build("updates", 0);
+    CHECK(setting_is("update", "off"));
+    g_press = "update.check";
+    ui_build("updates", 0);
+    ui_build("updates", 0);
+    CHECK(strstr(g_text, "development build") != NULL);
+
+    // Community: the card opens the invitation
+    g_opened_url[0] = 0;
+    g_press = "community.discord";
+    ui_build("community", 1);
+    CHECK(g_built.cards == 1 && strstr(g_opened_url, "discord.gg/CE4yubxBR4") != NULL);
+    g_press = "community.copy";
+    ui_build("community", 0);
+    CHECK(strstr(g_clip, "discord.gg/CE4yubxBR4") != NULL);
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+
+    // the browser's choice is the seat server's address: the lobby is that host, at the lobby's own port
+    ui_reset();
+    set("server", "http://192.0.2.9:7000");
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    CHECK(!strcmp(g_cfg.server, "192.0.2.9") && g_cfg.port == 8905);
+
+    // runtimes without the UI: a plugin table that ends before `extension`, one whose extension knows no "ui", a
+    // "ui" table that ends before the first version's entries. The mod loads and registers nothing.
+    ui_reset();
+    g_api_fake.size = offsetof(SarPluginApi, extension);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 0 && g_nnav == 0 && g_nasked == 0);
+    ui_reset();
+    g_ui_on = 0;
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 0);
+    ui_reset();
+    g_ui_fake.size = offsetof(SarUiApi, on_close);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 0);
+    // the first runtime with the header (no open_url, clipboard_set, ask): the page, no question, the invitation as
+    // the notice it was
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("mode", "trace");
+    g_ui_fake.size = offsetof(SarUiApi, data_dir);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 1 && g_nnav == 5 && g_nasked == 0);
+    CHECK(strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+    g_notice[0] = 0;
+    g_press = "community.discord";
+    ui_build("community", 1);
+    CHECK(g_opened_url[0] == 0 && strstr(g_notice, "discord.gg/CE4yubxBR4") != NULL);
+    if (g_ui_close) g_ui_close(NULL);
+}
+
+int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
     g_hooks_path = argc > 2 ? argv[2] : NULL;
     test_hostmap();
     test_trace_mode();
@@ -1303,6 +1604,7 @@ int main(int argc, char **argv) {
     test_online_without_ca();
     test_other_game_version();
     test_features();
+    test_ui();
     test_seat();
     test_invite_parse();
     test_old_runtime();

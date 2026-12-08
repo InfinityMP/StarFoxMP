@@ -39,14 +39,20 @@ void sfmp_config_load(void) {
     int have_server = get("server", "SFMP_SERVER", v, sizeof v) && v[0];
     if (have_server && !strcmp(v, "auto")) g_cfg.server_auto = 1;   // the browser picks; 127.0.0.1 until it does
     else if (have_server) {
-        // host or host:port
-        char *colon = strrchr(v, ':');
-        if (colon && strchr(v, ':') == colon) {
+        // host or host:port; or what the server browser stores (ui.c), the seat server's address "http://host:7000":
+        // the lobby is then on that host at the lobby's own port (the seat's ticket names it anyway)
+        char *host = v, *scheme = strstr(v, "://");
+        if (scheme) {
+            host = scheme + 3;
+            host[strcspn(host, "/")] = 0;
+        }
+        char *colon = strrchr(host, ':');
+        if (colon && strchr(host, ':') == colon) {
             *colon = 0;
             int p = atoi(colon + 1);
-            if (p > 0 && p < 65536) g_cfg.port = (uint16_t)p;
+            if (!scheme && p > 0 && p < 65536) g_cfg.port = (uint16_t)p;
         }
-        snprintf(g_cfg.server, sizeof g_cfg.server, "%s", v);
+        snprintf(g_cfg.server, sizeof g_cfg.server, "%s", host);
     }
     if (!get("name", "SFMP_NAME", g_cfg.name, sizeof g_cfg.name) || !g_cfg.name[0]) g_cfg.name[0] = 0;
     g_cfg.slot = 1;

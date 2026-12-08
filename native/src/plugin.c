@@ -60,6 +60,7 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     nettrace_install();
     api->on_game_loaded(on_loaded, NULL);
     if (HAS(on_exit)) api->on_exit(on_exit_cb, NULL);
+    ui_start();         // the page in the runtime's menu, where the runtime has the "ui" extension
     features_start();
     if (g_cfg.mode == SFMP_ONLINE && seat_start()) invite_start();   // the gamertag's seat: the ticket the game signs in with
     autopilot_install();
