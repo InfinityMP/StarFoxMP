@@ -9,3 +9,5 @@ research/
 docs/
 tools/ghidra/
 tools/re/
+# local agent worktrees and settings
+.claude/
