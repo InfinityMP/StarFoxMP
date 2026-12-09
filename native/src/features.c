@@ -69,8 +69,8 @@ static void job_seat_apply(void *arg) {
 }
 // servers.c, on the worker, right before it stores the server the player picked: the account follows it (the setting
 // `seat`, and the PIN kept for that server), and so does this run's seat while the game has not signed in.
-static void server_selected(const char *base) {
-    account_server_selected(base);
+static void server_selected(const char *base, const char *identity) {
+    account_server_selected(base, identity);
     seat_apply();
 }
 // After every change of the core's state: an account action that ended well changed who the player is.

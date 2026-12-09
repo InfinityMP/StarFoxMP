@@ -394,14 +394,14 @@ static int result_said(const SarUiBuilder *b, const OnlineSnapshot *s, const cha
 
 // The policy's text and the consent to it. 1 when the player accepted or withdrew (an action was queued).
 static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int where) {
-    char host[200], url[300];
+    char host[200], url[400];
     PolicyView pv;
     account_server_host(s->server, host, sizeof host);
     if (!s->server[0]) {
         b->text(b, SAR_UI_TONE_WARN, T(K("sfmp.profile.need_server", "Choose a server first.")));
         return 0;
     }
-    policy_want(s->server, b->opened);
+    policy_want(s->accounts[0] ? s->accounts : s->server, b->opened);   // the consent is the accounts' (an Identity Provider's)
     policy_view(&pv);
     if (!s->consent)
         SAY(SAR_UI_TONE_NORMAL, K("sfmp.privacy.intro", "{server} keeps your gamertag, a hash of its PIN and your friends list. Read its "
@@ -420,7 +420,7 @@ static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int w
             }
             if (D.set) b->document(b, DOC_PRIVACY);
         } else {
-            snprintf(url, sizeof url, "%s/privacy", pv.server);
+            seatapi_url(pv.server, "/privacy", url, sizeof url);   // an Identity Provider's address loses its tag
             SAY(SAR_UI_TONE_NORMAL, K("sfmp.privacy.read_at", "The policy is at {url}"), "url", url);
             if (b->row_action(b, "privacy.open", T(K("sfmp.privacy.open", "Open the policy in the browser")), NULL, NULL)) ui_open_url(url);
         }
@@ -431,7 +431,7 @@ static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int w
         break;
     case POLICY_UNREACHABLE:
         b->text(b, SAR_UI_TONE_WARN, T(K("sfmp.privacy.unreachable", "The policy could not be read: the server did not answer.")));
-        if (b->button(b, "privacy.retry", T(K("sfmp.common.retry", "Try again")), SAR_UI_BUTTON_NORMAL)) policy_want(s->server, 1);
+        if (b->button(b, "privacy.retry", T(K("sfmp.common.retry", "Try again")), SAR_UI_BUTTON_NORMAL)) policy_want(s->accounts[0] ? s->accounts : s->server, 1);
         break;
     default: b->busy(b, T(K("sfmp.privacy.reading", "Reading the policy...")));
     }

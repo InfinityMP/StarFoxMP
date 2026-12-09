@@ -30,7 +30,10 @@
 #include <string.h>
 
 static char g_base[256], g_name[SEATAPI_NAME_MAX + 1], g_pin[SEATAPI_PIN_LEN + 1];
-static PlatLock g_id_lock = PLAT_LOCK_INIT;   // the three above, for the threads that are not the seat's
+// The accounts address (seatapi_accounts_base): the server's Identity Provider, tagged, or the server itself. The
+// account, its friends and its consent are there; the seat is at g_base.
+static char g_accounts[300];
+static PlatLock g_id_lock = PLAT_LOCK_INIT;   // the four above, for the threads that are not the seat's
 static atomic_int g_ready;      // 1 once g_cfg.ticket holds the seat's ticket
 static atomic_int g_stop;
 static PlatThread *g_thread;    // under g_life
@@ -56,7 +59,7 @@ static void sleep_unless_stopped(uint32_t ms) {
 // A new gamertag: the server makes its PIN, kept in the settings (the player's proof of the name).
 static int register_name(void) {
     char pin[SEATAPI_PIN_LEN + 1] = "";
-    SeatApiResult r = seatapi_register(g_base, g_name, pin);
+    SeatApiResult r = seatapi_register(g_accounts, g_name, pin);
     if (r.status / 100 != 2 || !seatapi_pin_ok(pin)) {
         char detail[280];
         snprintf(detail, sizeof detail, "%d %s: %s", r.status, r.code, r.message);
@@ -85,7 +88,7 @@ static void add_friends(void) {
     setting("consent18", "SFMP_CONSENT18", consent, sizeof consent);
     SeatApiPresence p;
     memset(&p, 0, sizeof p);
-    SeatApiResult r = seatapi_sign_in(g_base, g_name, g_pin, &p);
+    SeatApiResult r = seatapi_sign_in(g_accounts, g_name, g_pin, &p);
     if (r.status / 100 != 2) {
         sfmp_log("seat: friends: sign-in refused (%d %s); asked again in a minute", r.status, r.code);
         return;
@@ -95,10 +98,10 @@ static void add_friends(void) {
             static const SfmpText need = {K("sfmp.seat.friends_privacy", "StarFoxMP: friends need the server's privacy policy accepted "
                                                                          "(consent18 = 1 in the mod's settings)")};
             sfmp_notice(10, need.key, need.en, NULL);
-            seatapi_presence_end(g_base, p.token);
+            seatapi_presence_end(g_accounts, p.token);
             return;
         }
-        r = seatapi_privacy_put(g_base, p.token, 1, p.privacy_version);
+        r = seatapi_privacy_put(g_accounts, p.token, 1, p.privacy_version);
         sfmp_log("seat: privacy policy %s accepted: %d", p.privacy_version, r.status);
     }
     int all_sent = 1;
@@ -108,7 +111,7 @@ static void add_friends(void) {
         else next = NULL;
         if (!*tok) continue;
         if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); continue; }
-        r = seatapi_friend_request(g_base, p.token, tok);
+        r = seatapi_friend_request(g_accounts, p.token, tok);
         if (r.status / 100 == 2) {
             static const SfmpText sent = {K("sfmp.seat.friend_sent", "StarFoxMP: friend request to {name} sent (or theirs accepted)")};
             sfmp_notice(6, sent.key, sent.en, "name", tok, NULL);
@@ -120,7 +123,7 @@ static void add_friends(void) {
         }
     }
     if (all_sent && g_api->setting_set) g_api->setting_set("friend_add", "");
-    seatapi_presence_end(g_base, p.token);
+    seatapi_presence_end(g_accounts, p.token);
 }
 
 // "host:port" of the ticket's lobby (or "host"): the online mode's lookups go there
@@ -146,18 +149,32 @@ static void seat_thread(void *arg) {
     if (!g_pin[0] && !register_name()) { atomic_store(&g_ended, 1); return; }
     add_friends();
     uint32_t backoff = 5000;
-    uint64_t friends_at = plat_ms() + 60000;
+    uint64_t friends_at = plat_ms() + 60000, identity_at = 0;
     while (!atomic_load(&g_stop)) {
         if (plat_ms() >= friends_at) {   // friend_add not all sent (a gamertag not there yet): asked again each minute
             add_friends();
             friends_at = plat_ms() + 60000;
         }
+        // Seated on a server of an Identity Provider: a fresh token every 5 min, with which the server reads the
+        // player's friends again for the lobby.
+        if (g_session_id[0] && seatapi_is_identity(g_accounts) && plat_ms() >= identity_at) {
+            char tok[SEATAPI_TOKEN_MAX + 1];
+            SeatApiResult t = seatapi_identity_token_for(g_accounts, g_name, g_pin, g_base, tok, sizeof tok);
+            if (t.status == 200) t = seatapi_session_identity(g_base, g_session_id, g_session_key, tok);
+            memset(tok, 0, sizeof tok);
+            if (t.status / 100 != 2) sfmp_log("seat: the identity token was not renewed (%d %s)", t.status, t.code);
+            identity_at = plat_ms() + (t.status / 100 == 2 ? 300000 : 60000);
+        }
         SeatApiView v;
         memset(&v, 0, sizeof v);
-        SeatApiResult r = g_session_id[0] ? seatapi_poll(g_base, g_session_id, g_session_key, &v)
-                                          : seatapi_join(g_base, g_name, g_pin, &v);
+        int joining = !g_session_id[0];
+        SeatApiResult r = joining ? seatapi_join_account(g_base, g_accounts, g_name, g_pin, &v)
+                                  : seatapi_poll(g_base, g_session_id, g_session_key, &v);
         if (r.status / 100 != 2) {
-            if (r.status == 401 || r.status == 403) {   // a wrong PIN or a ban: asking again changes nothing
+            // At an Identity Provider's server a token the server did not take (401 TOKEN_INVALID: its keys not read
+            // yet, a clock apart) is no wrong PIN: asked again like a server that is not there.
+            int token_refused = joining && r.status == 401 && !strcmp(r.code, "TOKEN_INVALID");
+            if (!token_refused && (r.status == 401 || r.status == 403)) {   // a wrong PIN or a ban: asking again changes nothing
                 sfmp_notice(10, K("sfmp.seat.refused", "StarFoxMP: the seat server refused {name} ({detail})"), "name", g_name, "detail",
                             r.message[0] ? r.message : r.code, NULL);
                 atomic_store(&g_ended, 1);
@@ -171,6 +188,7 @@ static void seat_thread(void *arg) {
             continue;
         }
         backoff = 5000;
+        if (joining) identity_at = plat_ms() + 300000;   // the join brought a fresh token
         if (v.session_id[0]) snprintf(g_session_id, sizeof g_session_id, "%s", v.session_id);
         if (v.session_key[0]) snprintf(g_session_key, sizeof g_session_key, "%s", v.session_key);
         if (!strcmp(v.state, "seated") && v.ticket[0]) seated(&v);
@@ -197,8 +215,12 @@ static int start_locked(int quiet) {
         if (!quiet) sfmp_notice(10, K("sfmp.seat.pin_bad", "StarFoxMP: the PIN in the mod's settings is not 6 digits"), NULL);
         return 0;
     }
+    char identity[256], accounts[300];
+    setting("identity", "SFMP_IDENTITY", identity, sizeof identity);   // the server's Identity Provider, if it names one
+    if (!seatapi_accounts_base(base, identity, accounts, sizeof accounts)) snprintf(accounts, sizeof accounts, "%s", base);
     plat_lock(&g_id_lock);
     snprintf(g_base, sizeof g_base, "%s", base);
+    snprintf(g_accounts, sizeof g_accounts, "%s", accounts);
     snprintf(g_name, sizeof g_name, "%s", name);
     snprintf(g_pin, sizeof g_pin, "%s", pin);
     plat_unlock(&g_id_lock);
@@ -271,12 +293,15 @@ int seat_gamertag(char *out, size_t cap) {
 }
 
 // The game's sign-in asks for the account's token: with a seat server, it waits (up to ms) for the seat's ticket.
-int seat_credentials(char *base, size_t bcap, char *name, size_t ncap, char *pin, size_t pcap) {
+// server: the seat server; accounts: where the account's calls go (the Identity Provider's address, or the server).
+int seat_credentials(char *server, size_t scap, char *accounts, size_t acap, char *name, size_t ncap, char *pin,
+                     size_t pcap) {
     if (!atomic_load(&g_ready)) return 0;
     plat_lock_shared(&g_id_lock);
     int has = g_name[0] && g_pin[0];
     if (has) {
-        snprintf(base, bcap, "%s", g_base);
+        snprintf(server, scap, "%s", g_base);
+        snprintf(accounts, acap, "%s", g_accounts);
         snprintf(name, ncap, "%s", g_name);
         snprintf(pin, pcap, "%s", g_pin);
     }

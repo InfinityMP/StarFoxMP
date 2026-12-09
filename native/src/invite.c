@@ -318,8 +318,9 @@ static int friends_wanted(void) {
 static void invite_thread(void *arg) {
     (void)arg;
     static SeatApiFriends friends;
-    char base[256], name[SEATAPI_NAME_MAX + 1], pin[SEATAPI_PIN_LEN + 1], token[160] = "";
-    while (!atomic_load(&g_stop) && !seat_credentials(base, sizeof base, name, sizeof name, pin, sizeof pin)) {
+    char server[256], accounts[300], name[SEATAPI_NAME_MAX + 1], pin[SEATAPI_PIN_LEN + 1], token[160] = "";
+    while (!atomic_load(&g_stop) &&
+           !seat_credentials(server, sizeof server, accounts, sizeof accounts, name, sizeof name, pin, sizeof pin)) {
         atomic_store(&g_wake, 0);
         sleep_unless_stopped(1000);
     }
@@ -327,7 +328,7 @@ static void invite_thread(void *arg) {
         atomic_store(&g_wake, 0);
         if (!token[0]) {
             SeatApiPresence p;
-            SeatApiResult r = seatapi_sign_in(base, name, pin, &p);
+            SeatApiResult r = seatapi_sign_in(accounts, name, pin, &p);
             if (r.status != 200 && r.status != 201) {
                 sfmp_log("invite: sign-in to the seat server failed (%d %s); again in 30 s", r.status, r.code);
                 lock();
@@ -337,9 +338,11 @@ static void invite_thread(void *arg) {
                 continue;
             }
             snprintf(token, sizeof token, "%s", p.token);
+            // What the player plays, for their friends (an Identity Provider shows the newest live presence's)
+            if (seatapi_is_identity(accounts)) seatapi_activity(accounts, token, "starfoxmp", server, 1);
         }
         if (friends_wanted() && !atomic_load(&g_served)) {   // the picker is open and nobody keeps the list: who is in the game now
-            SeatApiResult r = seatapi_friends(base, token, &friends);
+            SeatApiResult r = seatapi_friends(accounts, token, &friends);
             if (r.status == 200) {
                 invite_friends_set(&friends);
             } else {
@@ -350,9 +353,9 @@ static void invite_thread(void *arg) {
                 if (r.status == 401) { token[0] = 0; continue; }
             }
         }
-        char url[400], body[4096];
+        char url[600], body[4096];
         static char json[2 * INVITE_DATA_MAX + 64 + SEATAPI_FRIENDS_MAX * (INVITE_NAME_MAX + 3) + 1];
-        snprintf(url, sizeof url, "%s/seat/v1/invites", base);
+        seatapi_url(accounts, "/seat/v1/invites", url, sizeof url);   // an Identity Provider's: /identity/v1/invites
         if (invite_post_body(json, sizeof json)) {
             PlatHttpResult h = plat_http("POST", url, token, json, body, sizeof body, 10000);
             if (h.status == 200) sfmp_log("invite: sent (%.200s)", body);
@@ -366,7 +369,10 @@ static void invite_thread(void *arg) {
         else if (h.status == 401) { token[0] = 0; continue; }
         sleep_unless_stopped(INVITE_POLL_MS);
     }
-    if (token[0]) seatapi_presence_end(base, token);
+    if (token[0]) {
+        if (seatapi_is_identity(accounts)) seatapi_activity(accounts, token, NULL, NULL, 0);
+        seatapi_presence_end(accounts, token);
+    }
 }
 
 int invite_start(void) {
