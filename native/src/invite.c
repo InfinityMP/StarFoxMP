@@ -148,8 +148,12 @@ int invite_send_to(const char *name) {
     return found;
 }
 
-// The POST's body for what waits to be sent: {"to":[the chosen friends],"data":"<hex>"}, or "to":[] (the server reads
-// that as every friend) only when no picker chose. 0: nothing to send.
+// The game an invitation is for. Several games share an Identity Provider's accounts: it is sent with the invitation and
+// asked for in the GET, so that no other game takes it (both or neither: a server gives a GET without it only the
+// invitations sent without it; an older server ignores both).
+#define INVITE_GAME "starfoxmp"
+// The POST's body for what waits to be sent: {"to":[the chosen friends],"game":"starfoxmp","data":"<hex>"}, or "to":[]
+// (the server reads that as every friend) only when no picker chose. 0: nothing to send.
 size_t invite_post_body(char *json, size_t cap) {
     size_t o = 0;
     int n = 0;
@@ -162,7 +166,7 @@ size_t invite_post_body(char *json, size_t cap) {
                 g_friends[i].sent = INVITE_POSTING;
                 o += (size_t)snprintf(json + o, cap - o, "%s\"%s\"", n++ ? "," : "", g_friends[i].name);
             }
-        o += (size_t)snprintf(json + o, cap - o, "],\"data\":\"");
+        o += (size_t)snprintf(json + o, cap - o, "],\"game\":\"" INVITE_GAME "\",\"data\":\"");
         for (size_t i = 0; i < g_out_len; i++) o += (size_t)snprintf(json + o, cap - o, "%02x", g_out[i]);
         o += (size_t)snprintf(json + o, cap - o, "\"}");
     }
@@ -364,6 +368,7 @@ static void invite_thread(void *arg) {
             if (h.status == 401) { token[0] = 0; continue; }   // what waits is sent with the next token
         }
         body[0] = 0;
+        seatapi_url(accounts, "/seat/v1/invites?game=" INVITE_GAME, url, sizeof url);
         PlatHttpResult h = plat_http("GET", url, token, NULL, body, sizeof body, 10000);
         if (h.status == 200) invite_parse(body, invite_deliver);
         else if (h.status == 401) { token[0] = 0; continue; }

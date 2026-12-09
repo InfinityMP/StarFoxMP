@@ -167,7 +167,7 @@ static void test_invite_ui(void) {
     picker();
     g_press = "f:zoe";
     picker();
-    CHECK(invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[\"cid\",\"zoe\"],\"data\":\"0a0b0c\"}"));
+    CHECK(invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[\"cid\",\"zoe\"],\"game\":\"starfoxmp\",\"data\":\"0a0b0c\"}"));
     CHECK(invite_post_body(json, sizeof json) == 0);                     // on its way: not sent twice
     invite_posted(1);
     invite_friends(list, 8, &status);
@@ -201,7 +201,7 @@ static void test_invite_ui(void) {
     invite_runtime(0, 1, 1);
     CHECK(g_inv_build == NULL);
     invite_begin(data, 2);
-    CHECK(g_popups == 0 && invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[],\"data\":\"0a0b\"}"));
+    CHECK(g_popups == 0 && invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[],\"game\":\"starfoxmp\",\"data\":\"0a0b\"}"));
     invite_posted(1);
     CHECK(invite_post_body(json, sizeof json) == 0);
 
