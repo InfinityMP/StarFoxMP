@@ -53,7 +53,7 @@ if (-not (Test-Path "$data/server.toml")) {
 }
 # `server host` rewrites server.toml at every start, so the dev loop runs its two parts from a patched copy:
 # tickets off, every listener on loopback only (a dev server is not for the LAN).
-(Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' |
+(Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' -replace '^host = "0\.0\.0\.0"', 'host = "127.0.0.1"' |
     Set-Content "$data/dev.toml"
 if ($Identity) {
     # the tokens' audience is [announce] endpoint; no beholder_url: the dev server is announced nowhere
