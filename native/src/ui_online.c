@@ -50,10 +50,6 @@ static const char *text_of(const SarUiBuilder *b, const SfmpText *t) { return sf
 static void disabled(const SarUiBuilder *b, int on) {
     if (b->disabled) b->disabled(b, on);
 }
-static int setting_is(const char *key, const char *value) {
-    char v[64] = "";
-    return g_api->setting_get && g_api->setting_get(key, v, sizeof v) && !strcmp(v, value);
-}
 // A text row with the on-screen keyboard's rule where the runtime has row_text2.
 static int row_text(const SarUiBuilder *b, const char *id, const char *label, const char *hint, char *buf, int cap,
                     const SarUiTextRule *rule) {
@@ -90,6 +86,20 @@ static const SfmpText kNextStart = {K("sfmp.profile.next_start", "The game signe
 
 static int has_account(const OnlineSnapshot *s) { return seatapi_name_ok(s->name) && s->has_pin; }
 
+// Where the account lives, as the account's texts name it: the server's Identity Provider when it names one (its own
+// name, "Infinity"; its address until the name is read), else the server.
+static void accounts_host(const OnlineSnapshot *s, char *out, size_t cap) {
+    if (seatapi_is_identity(s->accounts) && s->identity_name[0]) {
+        snprintf(out, cap, "%s", s->identity_name);
+    } else if (seatapi_is_identity(s->accounts)) {
+        char base[300];
+        seatapi_untag(s->accounts, base, sizeof base);
+        account_server_host(base, out, cap);
+    } else {
+        account_server_host(s->server, out, cap);
+    }
+}
+
 // ---- where the setup stands -----------------------------------------------------------------------------------------
 // The first step that is not settled. A gamertag just registered stays on its step until the player has its PIN.
 int ui_online_step(void) {
@@ -103,17 +113,18 @@ int ui_online_step(void) {
 
 static struct {
     int at;                    // the step the player went back to; -1: the first one not settled
+    int auto_tried;            // the only listed server was taken for the player once since the setup opened
+    int auto_provider;         // the same for the only provider
 } W = {.at = -1};
 
 // ---- servers ----------------------------------------------------------------------------------------------------------
-enum { SAID_NONE, SAID_LOCKED, SAID_NO_SUCH, SAID_BAD, SAID_WORKER, SAID_ONLINE_ON };
+enum { SAID_NONE, SAID_LOCKED, SAID_NO_SUCH, SAID_BAD, SAID_WORKER };
 static const SfmpText kSaid[] = {
     {"", ""},
     {K("sfmp.srv.said_locked", "Online play started with this setup: start the game again to change it.")},
     {K("sfmp.srv.said_gone", "That server is not in the list any more.")},
     {K("sfmp.srv.said_bad", "That address cannot be used.")},
     {K("sfmp.srv.said_worker", "The mod's worker does not run: nothing can be asked now.")},
-    {K("sfmp.srv.said_online_on", "Online play is on from the next start of the game.")},
 };
 
 static struct {
@@ -132,19 +143,16 @@ static int said_of(int result) {
            : result == SERVERS_BAD_ADDRESS ? SAID_BAD : SAID_NONE;
 }
 
-// The player took a server: as in MKWMP, that is choosing to play online (no server: offline). 1: taken.
+// The player took a server: that is choosing to play online, at once (no server: offline). 1: taken.
 static int took(int result) {
     P.said = said_of(result);
     if (result != SERVERS_OK) return 0;
     W.at = -1;
-    if (setting_is("mode", "online")) return 1;
-    if (g_api->setting_set) g_api->setting_set("mode", "online");
-    P.said = SAID_ONLINE_ON;
     return 1;
 }
 
 static void said_show(const SarUiBuilder *b) {
-    if (P.said) b->text(b, P.said == SAID_ONLINE_ON ? SAR_UI_TONE_INFO : SAR_UI_TONE_WARN, text_of(b, &kSaid[P.said]));
+    if (P.said) b->text(b, SAR_UI_TONE_WARN, text_of(b, &kSaid[P.said]));
 }
 
 static size_t join(char *out, size_t cap, size_t used, const char *part) {
@@ -396,7 +404,7 @@ static int result_said(const SarUiBuilder *b, const OnlineSnapshot *s, const cha
 static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int where) {
     char host[200], url[400];
     PolicyView pv;
-    account_server_host(s->server, host, sizeof host);
+    accounts_host(s, host, sizeof host);
     if (!s->server[0]) {
         b->text(b, SAR_UI_TONE_WARN, T(K("sfmp.profile.need_server", "Choose a server first.")));
         return 0;
@@ -715,7 +723,7 @@ static int pin_once(const SarUiBuilder *b, const OnlineAccount *a) {
         b->text(b, SAR_UI_TONE_WARN,
                 T(K("sfmp.profile.pin_write", "Write it down. It is the only key to this gamertag on another device, and the server "
                                               "keeps only a hash of it.")));
-        if (b->button(b, "profile.pin_ok", T(K("sfmp.profile.pin_ok", "I Wrote It Down")), SAR_UI_BUTTON_PRIMARY)) {
+        if (b->button(b, "profile.pin_ok", T(K("sfmp.profile.pin_ok", "Next")), SAR_UI_BUTTON_PRIMARY)) {
             account_pin_seen();
             W.at = -1;
         }
@@ -827,7 +835,7 @@ void ui_profile_build(const SarUiBuilder *b, void *user) {
     const OnlineAccount *a = &s.acct;
     form_follow(b, a);
     char host[200], text[400];
-    account_server_host(s.server, host, sizeof host);
+    accounts_host(&s, host, sizeof host);
     int busy = a->busy != 0;
 
     b->section(b, T(K("sfmp.nav.profile", "Profile")));
@@ -945,6 +953,16 @@ static void step_header(const SarUiBuilder *b, int step) {
 static void step_provider(const SarUiBuilder *b) {
     const char *const choose[] = {T(K("sfmp.setup.choose", "Choose"))};
     int n = providers_count(), current = providers_current(), picked = providers_picked();
+    if (n == 1 && !picked && !W.auto_provider) {   // nothing to choose: the only provider is taken, the setup goes on
+        W.auto_provider = 1;
+        int r = providers_choose(0);
+        P.said = r == PROVIDERS_LOCKED ? SAID_LOCKED : SAID_NONE;
+        if (r == PROVIDERS_OK) {
+            servers_refresh();
+            W.at = -1;
+            sfmp_log("setup: the only provider, %s, was taken", providers_at(0)->id);
+        }
+    }
     b->text(b, SAR_UI_TONE_NORMAL, T(K("sfmp.setup.provider_about", "A provider runs the servers the game goes online on.")));
     said_show(b);
     b->list_begin(b, "setup.providers", T(K("sfmp.srv.no_provider", "This build knows no provider of servers.")));
@@ -986,12 +1004,19 @@ static void step_server(const SarUiBuilder *b, const OnlineSnapshot *s) {
     } else {
         b->text(b, SAR_UI_TONE_NORMAL, T(K("sfmp.setup.server_about", "Pick the server you play on. The nearest ones come first.")));
     }
-    browser(b, IN_SETUP);
+    int taken = browser(b, IN_SETUP);
+    // No server yet and the directory lists exactly one, which answered: nothing to choose, so it is taken and the
+    // setup goes on to the gamertag. Once per opening of the setup: a refusal (online play started already) is shown.
+    if (!s->server[0] && !taken && !W.auto_tried && V.state == SERVERS_READY && !V.busy && V.total == 1 && V.nrows == 1 &&
+        V.rows[0].online == 1 && !V.rows[0].in_use) {
+        W.auto_tried = 1;
+        if (took(servers_use(V.rows[0].id))) sfmp_log("setup: the only listed server, %s, was taken", V.rows[0].host);
+    }
 }
 
 static void step_account(const SarUiBuilder *b, const OnlineSnapshot *s) {
     char host[200];
-    account_server_host(s->server, host, sizeof host);
+    accounts_host(s, host, sizeof host);
     if (has_account(s) && !F.editing) {   // registered a moment ago (its PIN), or came back here
         account_card(b, s, host);
         result_said(b, s, host);
@@ -1015,7 +1040,7 @@ void ui_setup_build(const SarUiBuilder *b, void *user) {
     OnlineSnapshot s;
     online_core_snapshot(&s);
     form_follow(b, &s.acct);
-    if (b->opened) W.at = -1, D.confirm = 0;
+    if (b->opened) W.at = -1, W.auto_tried = W.auto_provider = 0, D.confirm = 0;
     int first = ui_online_step();
     if (first == UI_STEP_UNKNOWN) {
         b->section(b, T(K("sfmp.nav.setup", "Get connected")));
@@ -1036,18 +1061,11 @@ void ui_setup_build(const SarUiBuilder *b, void *user) {
     case UI_STEP_ACCOUNT: step_account(b, &s); break;
     default: privacy_content(b, &s, IN_SETUP);
     }
-    if (step > UI_STEP_PROVIDER &&
+    // (the server step has no way back to the provider step when there is only the one, taken for the player)
+    if (step > UI_STEP_PROVIDER && !(step == UI_STEP_SERVER && providers_count() == 1) &&
         b->row_action(b, "setup.back", T(K("sfmp.common.back", "Back")), text_of(b, &kStep[step - 1]),
                       T(K("sfmp.setup.back_desc", "The step before: what you chose there stays until you change it."))))
         W.at = step - 1;
-    if (s.server[0]) {   // a server is chosen, so the game would go online: the switch stays at hand
-        int online = setting_is("mode", "online");
-        if (b->row_toggle(b, "online.mode", T(K("sfmp.online.play", "Online play")),
-                          T(K("sfmp.online.play_desc", "The game's online services go to a StarFoxMP server. Takes effect at the next start.")),
-                          &online) &&
-            g_api->setting_set)
-            g_api->setting_set("mode", online ? "online" : "trace");
-    }
 }
 
 // ---- Connection -------------------------------------------------------------------------------------------------------
@@ -1087,8 +1105,6 @@ void ui_connection_build(const SarUiBuilder *b, void *user) {
         b->card(b, "conn.card", title,
                 T(K("sfmp.conn.refused", "Not connected: the server did not take the gamertag or its PIN. Check the sign-in under Profile.")),
                 NULL, SAR_UI_TONE_ERROR);
-    } else if (!setting_is("mode", "online")) {
-        b->card(b, "conn.card", title, T(K("sfmp.conn.off", "Not connected: online play is off.")), NULL, SAR_UI_TONE_WARN);
     } else if (g_cfg.mode != SFMP_ONLINE) {
         b->card(b, "conn.card", title, T(K("sfmp.conn.next_start", "Not connected yet: the game goes online at its next start.")), NULL,
                 SAR_UI_TONE_INFO);
@@ -1139,12 +1155,6 @@ void ui_connection_build(const SarUiBuilder *b, void *user) {
     if (b->row_action(b, "conn.privacy_open", T(K("sfmp.conn.read_policy", "Read the privacy policy")), NULL,
                       T(K("sfmp.conn.read_policy_desc", "The server's policy, and your consent to it."))))
         ui_open(PAGE_PRIVACY);
-    int online = setting_is("mode", "online");
-    if (b->row_toggle(b, "online.mode", T(K("sfmp.online.play", "Online play")),
-                      T(K("sfmp.online.play_desc", "The game's online services go to a StarFoxMP server. Takes effect at the next start.")),
-                      &online) &&
-        g_api->setting_set)
-        g_api->setting_set("mode", online ? "online" : "trace");
 
     if (g_disconnect) {
         sfmp_trf(b, line, sizeof line,

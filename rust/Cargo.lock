@@ -749,6 +749,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "identity"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "axum",
+ "base64 0.22.1",
+ "config",
+ "ed25519-dalek",
+ "product",
+ "rand 0.8.8",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+]
+
+[[package]]
 name = "idna"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -924,6 +942,7 @@ dependencies = [
  "beholder",
  "config",
  "gateway",
+ "identity",
  "lobby",
  "product",
  "rand 0.8.8",
@@ -1421,19 +1440,17 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 name = "seat"
 version = "0.1.0"
 dependencies = [
- "argon2",
  "axum",
  "base64 0.22.1",
  "beholder",
  "config",
  "ed25519-dalek",
+ "identity",
  "product",
  "rand 0.8.8",
  "reqwest",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "ticket",
  "tokio",
 ]

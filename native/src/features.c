@@ -5,6 +5,7 @@
 //   debug = 1          debug mode: every traced call in the log (verbose), online or not
 //   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
 //   beholder = URL     the directory the browser reads (none otherwise: the provider has none yet)
+//   SFMP_DIRECTORY     (environment, the dev loop: tools/dev/dev_directory.py) the provider's directory in this run
 //   provider = id      who runs the servers (kProviders below; the mod core's online/providers.h)
 //   seat, pin_name, pin, consent18   the account (the mod core's online/account.h; seat.c plays with it)
 //   update = check     (default) look for a newer release at start and say so; install: install it when the game
@@ -61,6 +62,18 @@ static const OnlineProvider kProviders[] = {
     // about: the page shows the catalogs' text of sfmp.provider.<id> (ui_online.c)
     {"starfoxmp", "StarFoxMP", K_EN("sfmp.provider.starfoxmp", "Community servers: you play with a gamertag and its PIN."), ""},
 };
+// What providers_set keeps: kProviders, with SFMP_DIRECTORY as each one's directory when the environment names one.
+static OnlineProvider g_providers[sizeof kProviders / sizeof kProviders[0]];
+static char g_dev_directory[256];
+
+static void providers_setup(void) {
+    memcpy(g_providers, kProviders, sizeof g_providers);
+    if (plat_getenv("SFMP_DIRECTORY", g_dev_directory, sizeof g_dev_directory) && g_dev_directory[0]) {
+        for (size_t i = 0; i < sizeof g_providers / sizeof g_providers[0]; i++) g_providers[i].directory = g_dev_directory;
+        sfmp_log("features: the providers' directory is %s (SFMP_DIRECTORY)", g_dev_directory);
+    }
+    providers_set(g_providers, (int)(sizeof g_providers / sizeof g_providers[0]));
+}
 
 // ---- the account (online/account.h) and the seat that plays with it (seat.c)
 static void job_seat_apply(void *arg) {
@@ -175,7 +188,7 @@ void features_start(void) {
     host.setting_set = host_set;
     host.invalidate = host_invalidate;
     online_core_set_server_key("seat");   // `server` is the lobby's host here: the account's server is `seat`
-    providers_set(kProviders, (int)(sizeof kProviders / sizeof kProviders[0]));
+    providers_setup();
     g_core = online_core_start(&host);
     sfmp_log("features: online core %s", g_core ? "started" : "not started");
 

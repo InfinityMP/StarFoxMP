@@ -159,7 +159,10 @@ static void ov_nsa_load_token(SarCpu *c) {
     char *buf = arg_p(c, 1);
     uint64_t cap = arg_x(c, 2);
     char dev[128];
-    seat_ticket_wait(30000);   // a gamertag's seat: its ticket (at once without a seat server)
+    // a gamertag's seat: its ticket (at once without a seat server)
+    if (!seat_ticket_wait(30000) && !g_cfg.ticket[0] && !g_cfg.server_set)   // no server or gamertag chosen yet
+        sfmp_notice(10, K("sfmp.notice.not_connected", "StarFoxMP: to play online, choose a server and a gamertag first (ONLINE in the menu, F1)"),
+                    NULL);
     const char *token = g_cfg.ticket;
     if (!token[0]) { dev_token(dev, sizeof dev); token = dev; }
     size_t len = strlen(token);
@@ -271,10 +274,14 @@ static void ov_nsd_env_id(SarCpu *c) {
     if (out) { memset(out, 0, 8); memcpy(out, "lp1", 3); }
     ret_x(c, 0);
 }
+// The player's name in the game (the lobby's player cards): the gamertag; else `name` (the dev loop's); else the
+// runtime's profile name ("Player" in the menu's language).
 static void ov_nickname(SarCpu *c) {
-    if (!g_cfg.name[0]) { ret_x(c, g_api->call_original(c)); return; }   // the runtime's profile name
+    char tag[64];
+    const char *name = seat_gamertag(tag, sizeof tag) ? tag : g_cfg.name;
+    if (!name[0]) { ret_x(c, g_api->call_original(c)); return; }
     char *out = arg_p(c, 0);
-    if (out) { memset(out, 0, 33); snprintf(out, 33, "%s", g_cfg.name); }
+    if (out) { memset(out, 0, 33); snprintf(out, 33, "%s", name); }
     ret_x(c, 0);
 }
 

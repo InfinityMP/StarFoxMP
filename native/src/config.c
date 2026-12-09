@@ -24,12 +24,15 @@ const char *sfmp_mode_name(SfmpMode m) {
 void sfmp_config_load(void) {
     char v[1024];
     memset(&g_cfg, 0, sizeof g_cfg);
-    g_cfg.mode = SFMP_TRACE;   // until the lobby side exists, the default is the debug hook
-    if (get("mode", "SFMP_MODE", v, sizeof v)) {
-        if (!strcmp(v, "off")) g_cfg.mode = SFMP_OFF;
-        else if (!strcmp(v, "trace")) g_cfg.mode = SFMP_TRACE;
-        else if (!strcmp(v, "online")) g_cfg.mode = SFMP_ONLINE;
-    }
+    // Online whenever the game runs: whether it plays online is whether a server is chosen (seat.c starts the seat the
+    // moment there is one, in this run). The settings' `mode` only turns the mod off; SFMP_MODE (the dev loop) may also
+    // ask for trace, the debug hook alone. (`mode = trace` in the settings was the old "Online play" switch: ignored.)
+    g_cfg.mode = SFMP_ONLINE;
+    const char *env_mode = getenv("SFMP_MODE");
+    if (env_mode && *env_mode) snprintf(v, sizeof v, "%s", env_mode);
+    else if (!(g_api && g_api->setting_get && g_api->setting_get("mode", v, sizeof v))) v[0] = 0;
+    if (!strcmp(v, "off")) g_cfg.mode = SFMP_OFF;
+    else if (env_mode && !strcmp(v, "trace")) g_cfg.mode = SFMP_TRACE;
     if (get("net", "SFMP_NET", v, sizeof v)) g_cfg.net = atoi(v) != 0;
     if (get("verbose", "SFMP_VERBOSE", v, sizeof v)) g_cfg.verbose = atoi(v) != 0;
     if (get("debug", "SFMP_DEBUG", v, sizeof v) && atoi(v)) g_cfg.verbose = 1;   // debug mode: the whole trace
@@ -37,6 +40,8 @@ void sfmp_config_load(void) {
     g_cfg.port = 8905;
     g_cfg.server_auto = 0;
     int have_server = get("server", "SFMP_SERVER", v, sizeof v) && v[0];
+    const char *env_server = getenv("SFMP_SERVER");
+    g_cfg.server_set = env_server && *env_server;   // the dev loop's lobby (the pages write `server` too: not this)
     if (have_server && !strcmp(v, "auto")) g_cfg.server_auto = 1;   // the browser picks; 127.0.0.1 until it does
     else if (have_server) {
         // host or host:port; or what the server browser stores (ui.c), the seat server's address "http://host:7000":

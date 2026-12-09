@@ -32,6 +32,7 @@ typedef struct SfmpConfig {
     int verbose;            // log every traced call (else the first few of each name, then every 256th)
     char server[256];       // the lobby: host or IP the game's NPLN names are sent to
     int server_auto;        // server = auto: the server browser picks the nearest listed server (features.c)
+    int server_set;         // SFMP_SERVER named a lobby: the dev loop's, which may sign in without a seat (dev tokens)
     uint16_t port;          // its NPLN TLS port (the lobby's default: 8905)
     char name[33];          // the player's name, nn::account::Nickname (char[33])
     int slot;               // 1 or 2: which local test player this instance is (setting "slot", SFMP_PLAYER, else the

@@ -88,6 +88,9 @@ static void set(const char *k, const char *v) {
     snprintf(g_settings[g_nsettings][0], 512, "%s", k);
     snprintf(g_settings[g_nsettings++][1], 512, "%s", v);
 }
+// The mod's mode for a run (config.c): only SFMP_MODE asks for trace (the settings' `mode` only turns the mod off), so
+// the scenarios that keep the game offline say so the dev loop's way.
+static void mode_env(const char *v) { plat_setenv("SFMP_MODE", v); }
 static void fk_notice(const char *s, int secs) { (void)secs; snprintf(g_notice, sizeof g_notice, "%s", s); }
 static void (*g_exit_cb)(void *);
 static void *g_exit_user;
@@ -206,7 +209,7 @@ static void test_hostmap(void) {
 
 static void test_trace_mode(void) {
     reset();
-    set("mode", "trace");
+    mode_env("trace");
     const char *msg = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, &msg) == 0);
     CHECK(g_nov == nettrace_entry_count() + sdkcrypto_count());   // the trace, and the SDK's crypto (always the mod's)
@@ -230,10 +233,30 @@ static void test_trace_mode(void) {
         for (int j = i + 1; j < nettrace_entry_count(); j++) CHECK(strcmp(nettrace_entry_name(i), nettrace_entry_name(j)));
 }
 
+// Online whenever the game runs (config.c): whether it plays online is whether a server is chosen. The settings'
+// `mode` only turns the mod off; `trace` there (the old "Online play" switch, off) is no reason to stay offline.
+static void test_mode_setting(void) {
+    reset();
+    plat_setenv("SFMP_MODE", NULL);
+    sfmp_config_load();
+    CHECK(g_cfg.mode == SFMP_ONLINE);             // nothing set: online
+    set("mode", "trace");
+    sfmp_config_load();
+    CHECK(g_cfg.mode == SFMP_ONLINE);
+    reset();
+    set("mode", "off");
+    sfmp_config_load();
+    CHECK(g_cfg.mode == SFMP_OFF);
+    mode_env("trace");                            // the dev loop's trace, over any setting
+    sfmp_config_load();
+    CHECK(g_cfg.mode == SFMP_TRACE);
+    plat_setenv("SFMP_MODE", NULL);
+}
+
 static void sdk_seven(SarCpu *c) { c->x[0] = 7; }
 static void test_trace_net(void) {
     reset();
-    set("mode", "trace");
+    mode_env("trace");
     set("net", "1");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     // the mod's network: every socket and nifm name it answers is overridden once, and nifm says "connected"
@@ -773,7 +796,7 @@ static void test_online_mode(void) {
     char ca[600];
     snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
     write_pem(ca);
-    set("mode", "online");
+    mode_env("online");
     set("server", "127.0.0.1:8905");
     set("name", "Fox");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
@@ -901,7 +924,7 @@ static void test_online_slot2(void) {
     snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
     write_pem(ca);
     g_api_fake.cfg_get = fk_cfg_get_instance2;
-    set("mode", "online");
+    mode_env("online");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(g_cfg.slot == 2);
     SarGuestFn tok = find("_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE");
@@ -918,7 +941,7 @@ static void test_online_slot2(void) {
 
 static void test_online_without_ca(void) {
     reset();
-    set("mode", "online");
+    mode_env("online");
     set("ca", "Z:/nowhere/none.pem");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(find("_ZN2nn4chat14GetChattingUidEv") == NULL && !chat_claims("_ZN2nn4chat10InitializeEv"));   // GameChat is answered in online mode only
@@ -930,7 +953,7 @@ static void test_online_without_ca(void) {
 static void test_other_game_version(void) {
     g_game_version = "1.0.0";
     reset();
-    set("mode", "trace");
+    mode_env("trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(g_nov == 0);
     g_game_version = "2.0.0";
@@ -949,7 +972,7 @@ static void test_features(void) {
     reset();
     g_nsettings = 0;   // a first start: no discord_shown
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     // nothing about Discord at the start: the welcome waits for the first visit to the ONLINE tab
     CHECK(strstr(g_notice, "Discord") == NULL && !setting_is("discord_shown", "1"));
@@ -961,7 +984,7 @@ static void test_features(void) {
     char ca[600];
     snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
     write_pem(ca);
-    set("mode", "online");
+    mode_env("online");
     set("server", "auto");
     set("beholder", "http://127.0.0.1:9/");                // nothing listens: the list fails, the lobby stays
     set("debug", "1");
@@ -988,7 +1011,7 @@ static void test_features(void) {
 
     // bug_report = 1: the zip is saved at the close, and the setting cleared
     reset();
-    set("mode", "trace");
+    mode_env("trace");
     set("bug_report", "1");
     g_api_fake.cfg_get = fk_cfg_get_gamedir;
     char dir[600];
@@ -1095,7 +1118,7 @@ static void run5(SarGuestFn f, uint64_t a, uint64_t b, uint64_t d, uint64_t e, u
 }
 static void test_crypto(void) {
     reset();
-    set("mode", "trace");
+    mode_env("trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     for (int i = 0; i < sdkcrypto_count(); i++) CHECK(find(sdkcrypto_name(i)) == sdkcrypto_fn(i));
     CHECK(sdkcrypto_count() == 27);
@@ -1709,7 +1732,7 @@ static void ui_reset(void) {
     g_ntex = 0;
     plat_unlock(&g_tex_lock);
     g_holds = 0; g_ui_fake.open_entry = NULL; g_open_entry[0] = 0; g_toast_hold = g_toast_dismiss = 0; g_toast_hold_cb = g_toast_gone_cb = NULL; g_toast_user = NULL;
-    set("mode", "trace");
+    mode_env("trace");
 }
 
 // Builds the entry until the text has `want` (the worker answers meanwhile); 0 after 20 s.
@@ -1755,7 +1778,7 @@ static void test_ui(void) {
     ui_reset();
     g_nsettings = 0;
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(g_npages == 6 && !strcmp(g_page_id, "options") && g_nnav == 9);
     CHECK(g_ntabs == 1 && !strcmp(g_tab_page, "options") && !strcmp(g_tab_title, "ONLINE") && !strcmp(g_tab_key, "sfmp.tab.online"));
@@ -1791,22 +1814,15 @@ static void test_ui(void) {
     for (int i = 0; i < 4; i++) CHECK(nav_shown(kHidden[i]) == 0);
     CHECK(!strcmp(page_start(), "setup") && (g_shortcut.flags & SAR_UI_HIDDEN));
 
-    // Get connected, step 1: the providers (one today); choosing it goes to the servers
+    // Get connected, step 1: the providers. One today: nothing to choose, so it is taken and the setup goes on to the
+    // servers, with no way back to a step that asks nothing (the sidebar's first build of the setup above took it)
     ui_build("setup", 1);
-    CHECK(strstr(g_text, "Step 1 of 4") != NULL && strstr(g_text, "Choose your provider") != NULL && g_built.progress == 1);
-    CHECK(g_built.items == 1 && strstr(g_text, "StarFoxMP\n") != NULL && strstr(g_text, "Community servers") != NULL);
+    CHECK(ui_until("setup", "Step 2 of 4") && g_built.progress == 1);
     CHECK(g_built.toggles == 0 && strstr(g_text, "Back") == NULL);
-    g_press = "setup.provider.0";
-    ui_build("setup", 0);
-    CHECK(ui_until("setup", "Step 2 of 4"));
     for (int i = 0; i < 100 && !setting_is("provider", "starfoxmp"); i++) usleep(50000);
     CHECK(setting_is("provider", "starfoxmp"));
     CHECK(ui_until("setup", "StarFoxMP lists no servers yet") && strstr(g_text, "Type an address") != NULL);
-    CHECK(g_built.toggles == 0);                         // no server: nothing to go online on yet
-    g_press = "setup.back";                              // back to the providers: the one chosen is marked
-    ui_build("setup", 0);
-    ui_build("setup", 0);
-    CHECK(strstr(g_text, "Step 1 of 4") != NULL && strstr(g_text, "In use") != NULL);
+    CHECK(g_built.toggles == 0 && strstr(g_text, "Choose your provider") == NULL);   // no Back to the provider step
     ui_build("setup", 1);                                // shown anew: the first step that is not settled
     CHECK(strstr(g_text, "Step 2 of 4") != NULL);
 
@@ -1884,7 +1900,7 @@ static void test_ui(void) {
     ui_reset();
     g_nsettings = 0;
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     g_ui_fake.size = offsetof(SarUiApi, data_dir);
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 6 && g_nnav == 9 && g_nasked == 0);
     CHECK(strstr(g_notice, "Discord") == NULL);   // no welcome at the start, as a notice either
@@ -1906,7 +1922,7 @@ static void test_ui(void) {
     ui_reset();
     g_nsettings = 0;
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     g_ui_fake.text = fu_text; g_ui_fake.format = fu_format;
     g_catalogs = 1;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 9 && g_nav_keys == 9);
@@ -1932,7 +1948,7 @@ static void welcome_init(void) {
     ui_reset();
     g_nsettings = 0;
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     g_ui_fake.popup = fu_popup; g_popup_ok = 1; g_columns = 1;
 }
 static void welcome_end(void) {
@@ -2047,7 +2063,7 @@ static void test_welcome(void) {
     // the next start: shown already, nothing comes
     ui_reset();
     set("update", "off");
-    set("mode", "trace");
+    mode_env("trace");
     g_ui_fake.popup = fu_popup; g_popup_ok = 1; g_columns = 1;
     CHECK(setting_is("discord_shown", "1") && sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     ui_build("setup", 1);
@@ -2157,7 +2173,7 @@ static void test_ui_online(const char *seat_url) {
     g_nsettings = 0;
     set("update", "off");
     set("discord_shown", "1");
-    set("mode", "trace");
+    mode_env("trace");
     g_holds = 1; g_ui_fake.open_entry = fu_open_entry;   // a runtime whose toasts are answered during play
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nnav == 9);
     CHECK(step_until(UI_STEP_PROVIDER));
@@ -2211,14 +2227,8 @@ static void test_ui_online(const char *seat_url) {
     page_build("sfmp.address", 0);
     CHECK(g_opens == 1 && g_open_page[0] == 0);
     CHECK(ui_until("setup", "Step 3 of 4"));
-    CHECK(setting_is("seat", seat_url) && setting_is("server", seat_url) && setting_is("mode", "online"));
-    CHECK(g_built.toggles == 1);                         // online play, at hand from here on
-    g_press = "online.mode";
-    ui_build("setup", 0);
-    CHECK(setting_is("mode", "trace"));
-    g_press = "online.mode";
-    ui_build("setup", 0);
-    CHECK(setting_is("mode", "online"));
+    CHECK(setting_is("seat", seat_url) && setting_is("server", seat_url));
+    CHECK(g_built.toggles == 0 && !setting_is("mode", "online"));   // no switch: online is a server being chosen
     g_press = "setup.back";                              // the step before: the server in use, and the way on
     ui_build("setup", 0);
     ui_build("setup", 0);
@@ -2262,7 +2272,7 @@ static void test_ui_online(const char *seat_url) {
     CHECK(strstr(g_text, "Step 3 of 4") != NULL && ui_online_step() == UI_STEP_ACCOUNT);
     CHECK(strstr(g_text, "FoxMcCloud is registered on") != NULL && strstr(g_text, "a new gamertag was created") != NULL);
     snprintf(line, sizeof line, "Your PIN: %s", pin);
-    CHECK(strstr(g_text, line) != NULL && strstr(g_text, "I Wrote It Down") != NULL);
+    CHECK(strstr(g_text, line) != NULL && strstr(g_text, "Next") != NULL);
     CHECK(!has_digits(g_notice, pin));
     ui_build("setup", 1);                                // leaving the page and coming back: still there
     CHECK(strstr(g_text, line) != NULL);
@@ -2288,7 +2298,7 @@ static void test_ui_online(const char *seat_url) {
     CHECK(ui_until("connection", " ms") && strstr(g_text, "fake\n") != NULL && strstr(g_text, seat_url + 7) != NULL);
     CHECK(strstr(g_text, "Not connected yet: the game goes online at its next start.") != NULL);
     CHECK(strstr(g_text, "0/24 playing") != NULL && strstr(g_text, "can play here") != NULL && strstr(g_text, "Accepted\n") != NULL);
-    CHECK(g_built.toggles == 1 && strstr(g_text, "Switch Server") != NULL && strstr(g_text, "Disconnect") != NULL);
+    CHECK(g_built.toggles == 0 && strstr(g_text, "Switch Server") != NULL && strstr(g_text, "Disconnect") != NULL);
     g_press = "conn.privacy_open";
     ui_build("connection", 0);
     CHECK(!strcmp(g_open_page, "sfmp.privacy"));
@@ -2492,7 +2502,7 @@ static void test_ui_online(const char *seat_url) {
     g_nsettings = 0;
     set("update", "off");
     set("discord_shown", "1");
-    set("mode", "trace");
+    mode_env("trace");
     set("provider", "starfoxmp");
     set("seat", seat_url);
     set("pin_name", "Rafa");
@@ -2511,7 +2521,7 @@ static void test_ui_online(const char *seat_url) {
     g_nsettings = 0;
     set("update", "off");
     set("discord_shown", "1");
-    set("mode", "online");
+    mode_env("online");
     set("seat", seat_url);
     set("pin_name", "Rafa");
     set("pin", "222222");
@@ -2629,6 +2639,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     if (port_len > 0 && atoi(port) > 0) snprintf(seat_url, sizeof seat_url, "http://127.0.0.1:%d", atoi(port));
     test_hostmap();
     test_trace_mode();
+    test_mode_setting();
     test_trace_net();
     g_old_api = 1;   // a runtime without vreg / fiber_to_thread / guest_alloc: the mod's own ways around
     test_trace_net();
