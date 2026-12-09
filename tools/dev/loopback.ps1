@@ -1,6 +1,9 @@
 # The development loop: a local StarFoxMP server on 127.0.0.1 and two game instances on it.
 #
-#   tools/dev/loopback.ps1 [-Sar <SpaceAnimalsRecomp install>] [-Server <server.exe>] [-ServerOnly] [-Stop]
+#   tools/dev/loopback.ps1 [-Sar <SpaceAnimalsRecomp install>] [-Server <server.exe>] [-Identity <url>] [-ServerOnly] [-Stop]
+#
+# -Identity http://127.0.0.1:7999: the seat server trusts that Identity Provider (`server identity`, NPLN's
+#    docs/identity-provider.md) for its accounts, its tokens addressed to the seat (http://127.0.0.1:7000).
 #
 # 1. Builds the server from rust/ and npln/rust (cargo build --release -p starfoxmp-server; -Server <server.exe> runs that binary
 #    instead) and starts its two parts, seat (127.0.0.1:7000) and lobby (8905, TURN 3478), with their data in
@@ -14,6 +17,8 @@ param(
     # a server binary to run as it is; without it the server is built from rust/ (into CARGO_TARGET_DIR, else rust/target)
     [string]$Server,
     [string]$Exe,
+    # an Identity Provider the dev seat server trusts (its [identity] url); none: the server keeps its own accounts
+    [string]$Identity,
     [switch]$NoServer,
     [switch]$ServerOnly,
     [switch]$Stop
@@ -50,6 +55,10 @@ if (-not (Test-Path "$data/server.toml")) {
 # tickets off, every listener on loopback only (a dev server is not for the LAN).
 (Get-Content "$data/server.toml") -replace '^require_ticket = true', 'require_ticket = false' -replace '"0\.0\.0\.0:', '"127.0.0.1:' |
     Set-Content "$data/dev.toml"
+if ($Identity) {
+    # the tokens' audience is [announce] endpoint; no beholder_url: the dev server is announced nowhere
+    Add-Content "$data/dev.toml" "`n[identity]`nurl = `"$Identity`"`n`n[announce]`nendpoint = `"http://127.0.0.1:7000`"`n"
+}
 # every connection and RPC in the logs (the dev loop is for finding out what a game asks); RUST_LOG set outside wins
 if (-not $env:RUST_LOG) { $env:RUST_LOG = 'debug,h2=info,hyper=info,hyper_util=info,rustls=info,tower=info,tokio_util=info' }
 $pids = @()

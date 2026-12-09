@@ -8,9 +8,12 @@ param(
     [int]$Instance = 1,
     [int]$Settle = 45,
     [string]$PinName = "",
+    [string]$Identity = "",   # the seat server's Identity Provider (SFMP_IDENTITY), as loopback.ps1 -Identity gave it
+    [string]$Directory = "",  # the provider's server directory in this run (SFMP_DIRECTORY): tools/dev/dev_directory.py
     [switch]$NoBuild,
     [switch]$Manual,  # start the game and leave the menus to the person at the keyboard (no autopilot, no report)
-    [switch]$Fresh    # a player who never went online: no dev account, server or consent, and an empty save dir
+    [switch]$Fresh,   # a player who never went online: no dev account, server or consent (the game's own save is kept)
+    [switch]$Keep     # with -Fresh: the fresh folder as the last run left it (the account set up in the menus so far)
 )
 $repo = Resolve-Path "$PSScriptRoot/../.."
 $data = "$repo/scratch/dev-server"
@@ -30,6 +33,8 @@ $env:SFMP_SERVER = '127.0.0.1:8905'; $env:SFMP_AUTOPILOT = if ($Manual) { '0' } 
 $devTags = @('FoxMcCloud', 'FalcoLombardi', 'PeppyHare', 'SlippyToad')
 if (-not $env:SFMP_SEAT) { $env:SFMP_SEAT = 'http://127.0.0.1:7000' }
 $env:SFMP_CONSENT18 = '1'
+if ($Directory) { $env:SFMP_DIRECTORY = $Directory } else { Remove-Item Env:SFMP_DIRECTORY -ErrorAction SilentlyContinue }
+if ($Identity) { $env:SFMP_IDENTITY = $Identity } else { Remove-Item Env:SFMP_IDENTITY -ErrorAction SilentlyContinue }
 $pinName = if ($PinName) { $PinName } else { $devTags[($Instance - 1) % 4] }
 $env:SFMP_PIN_NAME = $pinName
 $args2 = @('--log', $log, '--window', 'windowed')
@@ -42,11 +47,15 @@ if ($Instance -gt 1) {
 } else { Remove-Item Env:RECOMP_SAVE_DIR -ErrorAction SilentlyContinue }
 if ($Fresh) {
     # everything the setup asks for comes from the menus: no account, server, consent or online mode from the environment
-    foreach ($v in 'SFMP_SEAT', 'SFMP_PIN_NAME', 'SFMP_CONSENT18', 'SFMP_SERVER', 'SFMP_MODE', 'SFMP_NAME', 'SFMP_PLAYER') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+    foreach ($v in 'SFMP_IDENTITY', 'SFMP_SEAT', 'SFMP_PIN_NAME', 'SFMP_CONSENT18', 'SFMP_SERVER', 'SFMP_MODE', 'SFMP_NAME', 'SFMP_PLAYER') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
     $env:SFMP_AUTOPILOT = '0'; $Manual = $true
     $env:RECOMP_SAVE_DIR = "$env:APPDATA\SpaceAnimalsRecomp\instance-fresh-$Instance\save"
-    Remove-Item -Recurse -Force (Split-Path $env:RECOMP_SAVE_DIR) -ErrorAction SilentlyContinue
+    if (-not $Keep) { Remove-Item -Recurse -Force (Split-Path $env:RECOMP_SAVE_DIR) -ErrorAction SilentlyContinue }
     New-Item -ItemType Directory -Force $env:RECOMP_SAVE_DIR | Out-Null
+    # The game's progress is the instance's usual save (instance 1: save, N: instance-N\save), so the game starts at its
+    # main menu and not the tutorial; only the mod's settings (the account) start empty.
+    $own = if ($Instance -gt 1) { "$env:APPDATA\SpaceAnimalsRecomp\instance-$Instance\save" } else { "$env:APPDATA\SpaceAnimalsRecomp\save" }
+    if (-not $Keep -and (Test-Path "$own\save_game_data.save")) { Copy-Item "$own\save_game_data.save" $env:RECOMP_SAVE_DIR }
     if ($args2[0] -ne '--instance') { $args2 = @('--instance', "$Instance") + $args2 }
 }
 $lobbyMark =(Get-Content "$data/lobby.err.log" -ErrorAction SilentlyContinue | Measure-Object -Line).Lines
