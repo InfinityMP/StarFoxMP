@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "オンラインのフレンド：{n}人中{online}人",
  "sfmp.friends.summary_requests": "返事待ちのフレンド申請：{n}件",
  "sfmp.friends.t_accepted": "{name} がフレンド申請を承認しました",
- "sfmp.friends.t_online": "{name} がオンラインになりました",
  "sfmp.friends.t_playing": "{name} がプレイ中です",
  "sfmp.friends.t_request": "{name} からフレンド申請が届きました",
  "sfmp.friends.tag": "フレンドのゲーマータグ",

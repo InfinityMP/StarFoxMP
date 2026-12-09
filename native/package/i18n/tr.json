@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Çevrimiçi arkadaşlar: {online}/{n}",
  "sfmp.friends.summary_requests": "Bekleyen arkadaşlık istekleri: {n}",
  "sfmp.friends.t_accepted": "{name} arkadaşlık isteğini kabul etti",
- "sfmp.friends.t_online": "{name} çevrimiçi",
  "sfmp.friends.t_playing": "{name} oynuyor",
  "sfmp.friends.t_request": "{name} sana arkadaşlık isteği gönderdi",
  "sfmp.friends.tag": "Arkadaşının gamertag'i",

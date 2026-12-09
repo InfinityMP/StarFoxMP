@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "ऑनलाइन दोस्त: {n} में से {online}",
  "sfmp.friends.summary_requests": "जवाब के इंतज़ार में फ़्रेंड रिक्वेस्ट: {n}",
  "sfmp.friends.t_accepted": "{name} ने आपकी फ़्रेंड रिक्वेस्ट स्वीकार कर ली",
- "sfmp.friends.t_online": "{name} ऑनलाइन हैं",
  "sfmp.friends.t_playing": "{name} खेल रहे हैं",
  "sfmp.friends.t_request": "{name} ने आपको फ़्रेंड रिक्वेस्ट भेजी है",
  "sfmp.friends.tag": "दोस्त का गेमरटैग",

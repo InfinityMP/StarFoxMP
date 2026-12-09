@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Друзей в сети: {online} из {n}",
  "sfmp.friends.summary_requests": "Запросов в друзья ждёт ответа: {n}",
  "sfmp.friends.t_accepted": "{name}: ваш запрос в друзья принят",
- "sfmp.friends.t_online": "{name} в сети",
  "sfmp.friends.t_playing": "{name} в игре",
  "sfmp.friends.t_request": "{name} хочет добавить вас в друзья",
  "sfmp.friends.tag": "Gamertag друга",

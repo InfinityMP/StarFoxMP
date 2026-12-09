@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Znajomi online: {online} z {n}",
  "sfmp.friends.summary_requests": "Oczekujące zaproszenia do znajomych: {n}",
  "sfmp.friends.t_accepted": "{name}: twoje zaproszenie do znajomych przyjęte",
- "sfmp.friends.t_online": "{name} jest online",
  "sfmp.friends.t_playing": "{name} gra",
  "sfmp.friends.t_request": "{name} zaprasza cię do znajomych",
  "sfmp.friends.tag": "Gamertag znajomego",

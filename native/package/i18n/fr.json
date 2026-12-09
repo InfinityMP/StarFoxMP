@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Amis en ligne : {online} sur {n}",
  "sfmp.friends.summary_requests": "Demandes d'ami en attente : {n}",
  "sfmp.friends.t_accepted": "{name} a accepté votre demande d'ami",
- "sfmp.friends.t_online": "{name} est en ligne",
  "sfmp.friends.t_playing": "{name} est en jeu",
  "sfmp.friends.t_request": "{name} vous a envoyé une demande d'ami",
  "sfmp.friends.tag": "Le gamertag d'un ami",

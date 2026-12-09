@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Vrienden online: {online} van {n}",
  "sfmp.friends.summary_requests": "Openstaande vriendschapsverzoeken: {n}",
  "sfmp.friends.t_accepted": "{name} heeft je vriendschapsverzoek geaccepteerd",
- "sfmp.friends.t_online": "{name} is online",
  "sfmp.friends.t_playing": "{name} is aan het spelen",
  "sfmp.friends.t_request": "{name} heeft je een vriendschapsverzoek gestuurd",
  "sfmp.friends.tag": "De gamertag van een vriend",

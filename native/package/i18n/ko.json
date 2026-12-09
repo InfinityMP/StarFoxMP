@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "온라인 친구: {n}명 중 {online}명",
  "sfmp.friends.summary_requests": "대기 중인 친구 요청: {n}건",
  "sfmp.friends.t_accepted": "{name} 님이 친구 요청을 수락했습니다",
- "sfmp.friends.t_online": "{name} 님이 온라인입니다",
  "sfmp.friends.t_playing": "{name} 님이 게임 중입니다",
  "sfmp.friends.t_request": "{name} 님이 친구 요청을 보냈습니다",
  "sfmp.friends.tag": "친구의 게이머태그",

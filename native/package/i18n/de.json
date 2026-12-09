@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Freunde online: {online} von {n}",
  "sfmp.friends.summary_requests": "Offene Freundschaftsanfragen: {n}",
  "sfmp.friends.t_accepted": "{name} hat deine Freundschaftsanfrage angenommen",
- "sfmp.friends.t_online": "{name} ist online",
  "sfmp.friends.t_playing": "{name} spielt gerade",
  "sfmp.friends.t_request": "{name} hat dir eine Freundschaftsanfrage gesendet",
  "sfmp.friends.tag": "Der Gamertag eines Freundes",

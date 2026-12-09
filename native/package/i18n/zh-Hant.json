@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "線上好友：{online}/{n}",
  "sfmp.friends.summary_requests": "待處理的好友申請：{n}",
  "sfmp.friends.t_accepted": "{name} 接受了你的好友申請",
- "sfmp.friends.t_online": "{name} 上線了",
  "sfmp.friends.t_playing": "{name} 正在遊戲中",
  "sfmp.friends.t_request": "{name} 向你送出了好友申請",
  "sfmp.friends.tag": "好友的玩家代號",

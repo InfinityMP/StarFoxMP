@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "เพื่อนออนไลน์: {online} จาก {n}",
  "sfmp.friends.summary_requests": "คำขอเป็นเพื่อนที่รออยู่: {n}",
  "sfmp.friends.t_accepted": "{name} ตอบรับคำขอเป็นเพื่อนของคุณแล้ว",
- "sfmp.friends.t_online": "{name} ออนไลน์แล้ว",
  "sfmp.friends.t_playing": "{name} กำลังเล่น",
  "sfmp.friends.t_request": "{name} ส่งคำขอเป็นเพื่อนถึงคุณ",
  "sfmp.friends.tag": "Gamertag ของเพื่อน",

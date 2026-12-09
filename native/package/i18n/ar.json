@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "الأصدقاء المتصلون: {online} من {n}",
  "sfmp.friends.summary_requests": "طلبات صداقة في الانتظار: {n}",
  "sfmp.friends.t_accepted": "قبل {name} طلب صداقتك",
- "sfmp.friends.t_online": "{name} متصل الآن",
  "sfmp.friends.t_playing": "{name} يلعب الآن",
  "sfmp.friends.t_request": "أرسل {name} إليك طلب صداقة",
  "sfmp.friends.tag": "اسم gamertag لصديقك",

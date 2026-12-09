@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Lagunak linean: {online}/{n}",
  "sfmp.friends.summary_requests": "Zain dauden lagun-eskaerak: {n}",
  "sfmp.friends.t_accepted": "{name} jokalariak zure lagun-eskaera onartu du",
- "sfmp.friends.t_online": "{name} linean dago",
  "sfmp.friends.t_playing": "{name} jokatzen ari da",
  "sfmp.friends.t_request": "{name} jokalariak lagun-eskaera bidali dizu",
  "sfmp.friends.tag": "Lagun baten gamertaga",

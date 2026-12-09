@@ -800,7 +800,7 @@ static void test_online_mode(void) {
     set("server", "127.0.0.1:8905");
     set("name", "Fox");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(g_nloaded == 2);   // online's events, the plugin's own (the fiber parts only on a runtime without fiber_to_thread)
+    CHECK(g_nloaded == 3);   // online's events, the plugin's own (the fiber parts only on a runtime without fiber_to_thread)
     test_online_names();
     test_sockets();
     SarCpu c = {0};
@@ -2365,7 +2365,7 @@ static void test_ui_online(const char *seat_url) {
     // Rafa accepts: a friend, and a toast says so; nobody's presence was news
     fake_friends(seat_url, "Rafa", "FoxMcCloud", "friends");
     CHECK(said_until("Rafa accepted your friend request") && page_until("sfmp.friends", "Offline"));
-    CHECK(strstr(g_text, "Requests you sent") == NULL && !said(" is online"));
+    CHECK(strstr(g_text, "Requests you sent") == NULL && !said(" is playing"));
     CHECK(strstr(g_text, "To invite a friend, choose INVITE FRIENDS") != NULL);   // no invitation of the game is held
     CHECK(ui_until("friends", "Friends online: 0 of 1"));
     // Luz asks: a toast, the badge on the shortcut, and Accept in the drawer

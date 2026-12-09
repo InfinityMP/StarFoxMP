@@ -357,8 +357,8 @@ static void tell_request(const char *id, const char *name, const char *title, co
     ui->toast(ui->ctx, &t);
 }
 
-// The friends service's view changed (features.c; its thread or the worker, one at a time): a friend came online or
-// started playing, someone asks, someone accepted (online/friendnews.h decides what is news), and how the action the
+// The friends service's view changed (features.c; its thread or the worker, one at a time): a friend started
+// playing, someone asks, someone accepted (online/friendnews.h decides what is news), and how the action the
 // player asked for ended, which the drawer says too.
 void ui_friends_changed(void) {
     static FriendsView v;
@@ -378,10 +378,6 @@ void ui_friends_changed(void) {
         const FriendNewsItem *it = &items[i];
         snprintf(id, sizeof id, "friends.%d.%s", it->kind, it->name);
         switch (it->kind) {
-        case FRIENDNEWS_ONLINE:
-            sfmp_trf(NULL, title, sizeof title, K("sfmp.friends.t_online", "{name} is online"), "name", it->name, NULL);
-            tell(id, SAR_UI_TONE_INFO, it->name, title, NULL, 4);
-            break;
         case FRIENDNEWS_PLAYING:
             sfmp_trf(NULL, title, sizeof title, K("sfmp.friends.t_playing", "{name} is playing"), "name", it->name, NULL);
             tell(id, SAR_UI_TONE_INFO, it->name, title, NULL, 4);

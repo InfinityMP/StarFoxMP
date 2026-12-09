@@ -305,8 +305,19 @@ static void ov_nsd_env_id(SarCpu *c) {
 }
 // The player's name in the game (the lobby's player cards): the gamertag; else `name` (the dev loop's); else the
 // runtime's profile name ("Player" in the menu's language).
+//
+// The game asks once, when it opens its user at startup (FUN_710fa51540, game 2.0.0), and keeps the answer in that
+// user's object: +0x18 open, +0x20 the Uid's hash, +0x2c the name (33 bytes). An account made in the menus comes after
+// that, so nick_frame writes the gamertag there when it changes.
+#define NICK_CALLER 0x710fa516fcull
+static uint64_t rd64(uint64_t a);
+static _Atomic uint64_t g_nick_user, g_nick_hash;
 static void ov_nickname(SarCpu *c) {
     char tag[64];
+    if (c->x[30] == NICK_CALLER) {
+        atomic_store(&g_nick_hash, rd64(c->x[20] + 0x20));
+        atomic_store(&g_nick_user, c->x[20]);
+    }
     const char *name = seat_gamertag(tag, sizeof tag) ? tag : g_cfg.name;
     if (!name[0]) { ret_x(c, g_api->call_original(c)); return; }
     char *out = arg_p(c, 0);
@@ -621,9 +632,63 @@ static void guest_str(uint64_t a, char *out, size_t cap) {
     for (; i + 1 < cap; i++) { uint8_t ch = rd8(a + i); if (!ch) break; out[i] = ch >= 0x20 && ch < 0x7f ? (char)ch : '?'; }
     out[i] = '\0';
 }
+// The platform's lobby creation (FUN_710f576620, game 2.0.0: platform, slot, capacity, type, config, 0), called through
+// its table only (+0x2a8), so it needs no build-time hook. The netgameflow makes the party lobby (slot 0) with the
+// config "play". After a match or a search that failed the player has none, and an invited player's arrival then
+// raises net_player_joining_no_lobby, whose script makes slot 0 and slot 1 both with "mm_config_eight_player_party".
+// The server tells the two sessions of a player apart by their config, and a new one ends the older one of its kind:
+// the leader left the party it had just made, and the invited player got UNABLE TO JOIN LOBBY. Slot 0 is always "play".
+#define CREATE_LOBBY_ADDR 0x710f576620ull
+#define PARTY_CONFIG_ADDR 0x711005221aull      // "play" in main
+static atomic_int g_script_makes_mm;           // the script that made the party lobby makes slot 1 too: not the mod
+static void ov_create_lobby(SarCpu *c) {
+    int slot = (int)(uint32_t)arg_x(c, 1), renamed = 0;
+    char cfg[40], play[8];
+    guest_str(arg_x(c, 4), cfg, sizeof cfg);
+    if (slot == 0) {
+        int script = !strcmp(cfg, "mm_config_eight_player_party");
+        atomic_store(&g_script_makes_mm, script);
+        guest_str(PARTY_CONFIG_ADDR, play, sizeof play);
+        renamed = script && !strcmp(play, "play");
+        if (renamed) c->x[4] = PARTY_CONFIG_ADDR;
+    }
+    sfmp_log("online: the game creates a lobby in slot %d (%s)%s", slot, cfg, renamed ? ": made as the party's, \"play\"" : "");
+    ret_x(c, g_api->call_original(c));
+}
+static void nick_frame(void) {
+    static unsigned n;
+    uint64_t u = atomic_load(&g_nick_user);
+    if (n++ % 30 || !u || !guest_ok(u)) return;
+    if (rd32(u + 0x18) != 1 || rd64(u + 0x20) != atomic_load(&g_nick_hash)) return;   // closed, or another user's now
+    char tag[64], has[33], want[33];
+    if (!seat_gamertag(tag, sizeof tag) || !tag[0]) return;
+    snprintf(want, sizeof want, "%.32s", tag);
+    char *name = (char *)(uintptr_t)(u + 0x2c);
+    memcpy(has, name, sizeof has);
+    has[32] = 0;
+    if (!strcmp(has, want)) return;
+    memset(name, 0, 33);
+    memcpy(name, want, strlen(want));
+    sfmp_log("online: the game's player name is the gamertag now: %s (it had %s)", want, has);
+}
+
+// How long the game searches for a match before it gives up with 2321-4992 and signs out: 210 s, in seconds in main's
+// data (what MatchmakingClient::GetMatchmakingExpireDuration answers; game 2.0.0). A server with few players online
+// needs longer to find opponents, and the player can cancel at any time.
+#define SEARCH_LIMIT_ADDR 0x7111196748ull
+#define SEARCH_LIMIT_SECS 3600
+static void search_limit(void *user) {
+    (void)user;
+    if (!g_api->guest_modules || g_api->guest_modules() <= 0) return;   // no game in memory (the tests)
+    uint64_t was = rd64(SEARCH_LIMIT_ADDR);
+    if (was == 210) wr64(SEARCH_LIMIT_ADDR, SEARCH_LIMIT_SECS);
+    sfmp_log("online: a search for a match gives up after %llu s (the game's own limit: %llu s)",
+             (unsigned long long)rd64(SEARCH_LIMIT_ADDR), (unsigned long long)was);
+}
 static void party_frame_run(SarCpu *c);
 static void party_frame(SarCpu *c, uint64_t frame, void *user) {
     (void)frame; (void)user;
+    nick_frame();
     static int prof = -2;
     if (prof == -2) prof = prof_id("the mod's party roster (each frame)");
     ProfScope timed = prof_enter(prof);
@@ -683,11 +748,12 @@ static void party_frame_run(SarCpu *c) {
     uint64_t create = rd64(rd64(0x71130d30e0ull + 8ull * rd32(p)) + 0x2a8);
     char cfg[40];
     guest_str(PARTY_MM_CONFIG_ADDR, cfg, sizeof cfg);
-    int can = leader && !lobby1 && !mm_off && guest_ok(create) && !strcmp(cfg, "mm_config_eight_player_party") && g_api->call;
+    int script = atomic_load(&g_script_makes_mm);
+    int can = leader && !lobby1 && !mm_off && !script && guest_ok(create) && !strcmp(cfg, "mm_config_eight_player_party") && g_api->call;
     sfmp_log("online: a first party member arrived (leader %d, slot 1 %#llx, create %#llx%s): %s", leader,
              (unsigned long long)lobby1, (unsigned long long)create, mm_off ? ", SFMP_PARTY_MM=0" : "",
              can ? "creating the party's matchmaking lobby (slot 1, mm_config_eight_player_party)"
-                 : "no matchmaking lobby made by the mod");
+                 : script ? "the game's script makes the matchmaking lobby" : "no matchmaking lobby made by the mod");
     if (can) {
         uint64_t r = g_api->call(c, create, 6, p, (uint64_t)1, (uint64_t)8, (uint64_t)1, PARTY_MM_CONFIG_ADDR, (uint64_t)0);
         sfmp_log("online: the game's lobby creation for slot 1 answered %#llx", (unsigned long long)r);
@@ -909,6 +975,7 @@ int online_install(void) {
     }
     if (g_api->on_guest_frame) g_api->on_guest_frame(hitch_frame, NULL);
     g_api->on_game_loaded(resolve_events, NULL);
+    g_api->on_game_loaded(search_limit, NULL);
     if (g_api->override_address) {
         int ok = g_api->override_address(CVAR_GET_ADDR, prof_wrap("the game's cvar read", "passed on", ov_cvar_get));
         int hooked = g_api->is_hooked ? g_api->is_hooked(CVAR_GET_ADDR) : -1;
@@ -918,6 +985,10 @@ int online_install(void) {
     if (g_api->override_address) {
         int ok = g_api->override_address(FLOW_IN_RESULTS_ADDR, prof_wrap("the netgameflow's match-over callback", "passed on", ov_flow_in_results));
         sfmp_log("online: the netgameflow's match-over callback %s", ok ? "overridden" : "not overridden");
+    }
+    if (g_api->override_address) {
+        int ok = g_api->override_address(CREATE_LOBBY_ADDR, prof_wrap("the game's lobby creation", "passed on", ov_create_lobby));
+        sfmp_log("online: the game's lobby creation %s", ok ? "overridden" : "not overridden");
     }
     if (g_api->on_guest_frame) g_api->on_guest_frame(party_frame, NULL);
     if (g_cfg.verbose) {

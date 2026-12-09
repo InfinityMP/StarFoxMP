@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Друзів у мережі: {online} із {n}",
  "sfmp.friends.summary_requests": "Запитів у друзі чекає на відповідь: {n}",
  "sfmp.friends.t_accepted": "{name}: ваш запит у друзі прийнято",
- "sfmp.friends.t_online": "{name} у мережі",
  "sfmp.friends.t_playing": "{name} у грі",
  "sfmp.friends.t_request": "{name} хоче додати вас у друзі",
  "sfmp.friends.tag": "Gamertag друга",

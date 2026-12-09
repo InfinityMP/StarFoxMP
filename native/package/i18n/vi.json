@@ -88,7 +88,6 @@
  "sfmp.friends.summary": "Bạn bè trực tuyến: {online}/{n}",
  "sfmp.friends.summary_requests": "Lời mời kết bạn đang chờ: {n}",
  "sfmp.friends.t_accepted": "{name} đã chấp nhận lời mời kết bạn của bạn",
- "sfmp.friends.t_online": "{name} đang trực tuyến",
  "sfmp.friends.t_playing": "{name} đang chơi",
  "sfmp.friends.t_request": "{name} đã gửi cho bạn lời mời kết bạn",
  "sfmp.friends.tag": "Gamertag của bạn bè",
