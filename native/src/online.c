@@ -212,8 +212,26 @@ static uint64_t quiet_event(SarCpu *c, int which) {
 static void ov_friends_queue_event(SarCpu *c) { ret_x(c, quiet_event(c, EV_FRIENDS_QUEUE)); }
 // Invitations (invite.c carries them through the seat server). The game polls the event each frame from its own
 // thread, so it is raised here while one waits, and cleared (manual clear) once the queue is empty.
+// The player's nn::account::Uid. The game accepts an invitation only for the user it then signs in (its platform+0x198,
+// the Uid popped with the invitation, must equal +0x18350, the signed-in user's): an invitation popped with no Uid
+// makes try_join_party refuse ("UNABLE TO JOIN LOBBY"). It is known from the game's first account::GetUserId (the
+// user opened at boot) or from NotificationQueue::Initialize (after sign-in); an invitation popped before either has
+// its Uid written into the platform at Initialize (g_invite_no_uid).
 static _Alignas(16) unsigned char g_own_uid[16];
 static atomic_int g_has_uid;
+static atomic_int g_invite_no_uid;
+static void own_uid_set(const unsigned char *uid) {
+    static const unsigned char zero[16];
+    if (!uid || !memcmp(uid, zero, 16)) return;
+    memcpy(g_own_uid, uid, 16);
+    atomic_store(&g_has_uid, 1);
+}
+// account::GetUserId(Uid *out, const UserHandle &)
+static void ov_get_user_id(SarCpu *c) {
+    uint64_t r = g_api->call_original(c);
+    if (!r && !atomic_load(&g_has_uid)) own_uid_set(arg_p(c, 0));
+    ret_x(c, r);
+}
 static uint64_t g_clear_event;
 static void ov_friend_invite_event(SarCpu *c) {
     uint64_t ev = quiet_event(c, EV_FRIEND_INVITE);
@@ -235,8 +253,19 @@ static void ov_friend_invite_pop(SarCpu *c) {
     if (len > cap) len = (size_t)cap;
     memcpy(buf, data, len);
     if (out_size) *out_size = len;
-    if (uid && atomic_load(&g_has_uid)) memcpy(uid, g_own_uid, 16);
-    sfmp_log("invite: handed to the game (%zu bytes)", len);
+    int has = atomic_load(&g_has_uid);
+    if (uid && has) memcpy(uid, g_own_uid, 16);
+    if (!has) atomic_store(&g_invite_no_uid, 1);
+    sfmp_log("invite: handed to the game (%zu bytes)%s", len, has ? "" : "; the player's Uid comes at sign-in");
+    if (g_cfg.verbose) {   // debug mode: what the inviter's game put in it (its own format), to read where it leads
+        char hex[2 * INVITE_DATA_MAX + 1], txt[INVITE_DATA_MAX + 1];
+        for (size_t i = 0; i < len; i++) {
+            snprintf(hex + 2 * i, 3, "%02x", data[i]);
+            txt[i] = data[i] >= 0x20 && data[i] < 0x7f ? (char)data[i] : '.';
+        }
+        txt[len] = 0;
+        sfmp_log("invite: data %s \"%s\"", hex, txt);
+    }
     if (!invite_pending() && g_clear_event) g_api->call(c, g_clear_event, 1, quiet_event(c, EV_FRIEND_INVITE));
     ret_x(c, 1);
 }
@@ -433,10 +462,16 @@ static void ov_game_log(SarCpu *c) {
         static const char *const kChans[] = {"online", "netgameflow", "taskqueue", "npln", "lobby", "net", "frontend", "ui", "menu", "party"};
         // The game's scripts log on "script", with the script as the file: the online ones are wanted (net_manager's
         // "START join_ready_server", "mms: {}, lsa: {}, msk: {}", ... once eclipse.net_flow_verbose is true, below).
+        // SFMP_GAME_LOG=all (the dev loop): every channel and every script, for a flow whose script is not known yet.
+        static int all = -1;
+        if (all < 0) {
+            const char *e = getenv("SFMP_GAME_LOG");
+            all = e && !strcmp(e, "all");
+        }
         int script = !strcmp(chan, "script") && printable_str(file, 200) &&
-                     (strstr(file, "net_") || strstr(file, "lobby") || strstr(file, "invite") || strstr(file, "matchmak"));
+                     (all || strstr(file, "net_") || strstr(file, "lobby") || strstr(file, "invite") || strstr(file, "matchmak"));
         for (size_t i = 0; i < sizeof kChans / sizeof kChans[0]; i++)
-            if (script || strstr(chan, kChans[i])) {
+            if (all || script || strstr(chan, kChans[i])) {
                 char text[900];
                 if (printable_str(fmt, 400)) format_game_log(text, sizeof text, fmt, c->sp + 0x18);
                 else snprintf(text, sizeof text, "?");
@@ -456,8 +491,15 @@ static void ov_friends_queue_init(SarCpu *c) {
     uint64_t uid = arg_x(c, 1);
     if (uid) {
         atomic_store(&g_platform, uid - 0x18350);
-        memcpy(g_own_uid, (const void *)(uintptr_t)uid, 16);
-        atomic_store(&g_has_uid, 1);
+        own_uid_set((const unsigned char *)(uintptr_t)uid);
+        if (atomic_exchange(&g_invite_no_uid, 0)) {   // the invitation's Uid (platform+0x198), as the system gives it
+            static const unsigned char zero[16];
+            unsigned char *inv = (unsigned char *)(uintptr_t)(uid - 0x18350 + 0x198);
+            if (!memcmp(inv, zero, 16)) {
+                memcpy(inv, (const void *)(uintptr_t)uid, 16);
+                sfmp_log("invite: the invitation taken before sign-in is for the user now signed in");
+            }
+        }
     }
     ret_x(c, 0);
 }
@@ -739,6 +781,7 @@ static const Reg kRegs[] = {
     {"_ZN2nn7account12AsyncContext9GetResultEv", ov_ok},
     {"_ZN2nn7account40ShowLicenseRequirementsForNetworkServiceERKNS0_10UserHandleE", ov_ok},
     {"_ZN2nn7account11GetNicknameEPNS0_8NicknameERKNS0_3UidE", ov_nickname},
+    {"_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE", ov_get_user_id},
     {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask10InitializeENS_2os14EventClearModeE", ov_clock_init},
     {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask9StartTaskEv", ov_ok},
     {"_ZN2nn4time39AsyncEnsureNetworkClockAvailabilityTask14GetFinishEventEv", ov_clock_event},
