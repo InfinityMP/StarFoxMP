@@ -83,8 +83,9 @@ seat API players add in the mod's server browser), TCP 8905 and 8906 (the game),
 ([InfinityMP/beholder](https://github.com/InfinityMP/beholder) is the public one's program).
 
 A server keeps its own gamertags, PINs and friends, unless `[identity] url` names an Identity Provider: players then
-use their account there, and the server keeps only its own bans. `[announce] endpoint`, the server's public address,
-is then required. `server host` (and Docker) write `server.toml` again on every start, so both sections only last in
+use their account there, and the server keeps only its own bans. Infinity's, `https://id.anarqz.dev`, is open to
+community servers. `[announce] endpoint` is then required: the server's public address, exactly as players reach it.
+`server host` (and Docker) write `server.toml` again on every start, so both sections only last in
 a config of your own, run as `server seat <config>` and `server lobby <config>`: start from
 [`config/server.toml`](config/server.toml). [The Identity Provider](https://github.com/InfinityMP/NobodyPlaysLonelyNow/blob/main/docs/identity-provider.md) says how it works.
 
