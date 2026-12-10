@@ -30,6 +30,8 @@ services:
       STARFOXMP_CAPACITY: ${STARFOXMP_CAPACITY:-50}
       STARFOXMP_SEAT_BIND: ${STARFOXMP_SEAT_BIND:-0.0.0.0:7000}
       STARFOXMP_TURN_PORT: ${STARFOXMP_TURN_PORT:-3478}
+      STARFOXMP_IDENTITY: ${STARFOXMP_IDENTITY:-none}
+      STARFOXMP_ENDPOINT: ${STARFOXMP_ENDPOINT:-none}
 
   # Optional HTTPS for the seat API: `docker compose --profile https up -d`
   # with STARFOXMP_DOMAIN set (its DNS pointing here, ports 80 and 443 open).

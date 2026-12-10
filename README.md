@@ -91,9 +91,10 @@ the public one is `https://beholder.anarqz.dev`.
 A server keeps its own gamertags, PINs and friends, unless `[identity] url` names an Identity Provider: players then
 use their account there, and the server keeps only its own bans. Infinity's, `https://id.anarqz.dev`, is open to
 community servers. `[announce] endpoint` is then required: the server's public address, exactly as players reach it.
-`server host` (and Docker) write `server.toml` again on every start, so both sections only last in
-a config of your own, run as `server seat <config>` and `server lobby <config>`: start from
-[`config/server.toml`](config/server.toml). [The Identity Provider](https://github.com/InfinityMP/NobodyPlaysLonelyNow/blob/main/docs/identity-provider.md) says how it works.
+`server host --identity https://id.anarqz.dev` sets both up and remembers them (Docker: `STARFOXMP_IDENTITY` in
+`.env`); behind a domain, add `--endpoint https://<domain>` (`STARFOXMP_ENDPOINT`). `server host` writes `server.toml`
+again on every start: for anything else, use a config of your own, from [`config/server.toml`](config/server.toml),
+with `server seat <config>` and `server lobby <config>`. [The Identity Provider](https://github.com/InfinityMP/NobodyPlaysLonelyNow/blob/main/docs/identity-provider.md) says how it works.
 
 For development, `tools/dev/loopback.ps1` builds the server and the mod and starts a server on 127.0.0.1 (seat
 7000, lobby 8905, TURN 3478; data in `scratch/dev-server`) with two game instances on it.
