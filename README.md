@@ -79,7 +79,14 @@ folder on the first start (`server host --help`; `STARFOXMP_PUBLIC_IP`, `STARFOX
 `STARFOXMP_SEAT_BIND`, `STARFOXMP_TURN_PORT` and `STARFOXMP_DATA` set the same things). It listens on TCP 7000 (the
 seat API players add in the mod's server browser), TCP 8905 and 8906 (the game), and UDP 3478 (TURN), 8907 and
 10025. On a Linux host, `docker compose up -d --build` does the same from [`compose.yaml`](compose.yaml) and
-[`.env.example`](.env.example). A server is listed nowhere unless its `[announce] beholder_url` names a directory.
+[`.env.example`](.env.example). A server is listed nowhere unless its `[announce] beholder_url` names a directory
+([InfinityMP/beholder](https://github.com/InfinityMP/beholder) is the public one's program).
+
+A server keeps its own gamertags, PINs and friends, unless `[identity] url` names an Identity Provider: players then
+use their account there, and the server keeps only its own bans. `[announce] endpoint`, the server's public address,
+is then required. `server host` (and Docker) write `server.toml` again on every start, so both sections only last in
+a config of your own, run as `server seat <config>` and `server lobby <config>`: start from
+[`config/server.toml`](config/server.toml). [The Identity Provider](https://github.com/InfinityMP/NobodyPlaysLonelyNow/blob/main/docs/identity-provider.md) says how it works.
 
 For development, `tools/dev/loopback.ps1` builds the server and the mod and starts a server on 127.0.0.1 (seat
 7000, lobby 8905, TURN 3478; data in `scratch/dev-server`) with two game instances on it.
