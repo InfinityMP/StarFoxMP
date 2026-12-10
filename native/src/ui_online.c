@@ -115,6 +115,7 @@ static struct {
     int at;                    // the step the player went back to; -1: the first one not settled
     int auto_tried;            // the only listed server was taken for the player once since the setup opened
     int auto_provider;         // the same for the only provider
+    int finishing;             // the policy was accepted in the setup: its window closes once the server has the consent
 } W = {.at = -1};
 
 // ---- servers ----------------------------------------------------------------------------------------------------------
@@ -278,6 +279,7 @@ static int browser(const SarUiBuilder *b, int where) {
 
 // "Server address": an address of a server that is not listed, asked who it is before it can be used.
 static void address_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
     static const SfmpText kTyped[] = {
         {"", ""},
@@ -329,6 +331,7 @@ static void address_build(const SarUiBuilder *b, void *user) {
 
 // "Advanced": the directory (the provider's, or the player's own), and the list's order.
 static void advanced_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
     const OnlineProvider *provider = providers_chosen();
     if (b->opened) P.directory[0] = 0, P.directory_bad = P.directory_synced = 0;
@@ -370,6 +373,7 @@ static void server_words(const OnlineSnapshot *s, const ServersView *v, char *ou
 
 // Servers, once set up: the server in use and the browser to change it.
 void ui_servers_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     char line[320];
     OnlineSnapshot s;
     online_core_snapshot(&s);
@@ -452,6 +456,7 @@ static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int w
         if (b->button(b, "privacy.accept", T(K("sfmp.privacy.accept", "Accept")), SAR_UI_BUTTON_PRIMARY)) {
             acted = account_set_consent(1, pv.version[0] ? pv.version : NULL);
             W.at = -1;
+            W.finishing = acted && where == IN_SETUP;
         }
         disabled(b, 0);
     } else if (D.confirm) {
@@ -470,6 +475,7 @@ static int privacy_content(const SarUiBuilder *b, const OnlineSnapshot *s, int w
 }
 
 static void privacy_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
     OnlineSnapshot s;
     online_core_snapshot(&s);
@@ -829,6 +835,7 @@ static void run_line(const SarUiBuilder *b, const char *name, const char *server
 // Profile: by what there is. No server: where to get one. No gamertag on it: register or sign in. A gamertag: its
 // card, its PIN on demand, the check, another gamertag, sign out, delete.
 void ui_profile_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
     OnlineSnapshot s;
     online_core_snapshot(&s);
@@ -1034,9 +1041,18 @@ static void step_account(const SarUiBuilder *b, const OnlineSnapshot *s) {
     account_form(b, s, host);
 }
 
+// The setup's last step is done: nothing is left to do, so the player is back in the game. 1 once, then.
+static int setup_finished(void) {
+    if (!W.finishing || ui_online_step() != UI_STEP_DONE) return 0;
+    W.finishing = 0;
+    ui_close();
+    return 1;
+}
+
 void ui_setup_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
-    ui_discord_first_visit();
+    setup_finished();
     OnlineSnapshot s;
     online_core_snapshot(&s);
     form_follow(b, &s.acct);
@@ -1072,9 +1088,13 @@ void ui_setup_build(const SarUiBuilder *b, void *user) {
 static int g_disconnect;       // the question before Disconnect
 
 void ui_connection_build(const SarUiBuilder *b, void *user) {
+    ui_shown(UI_SEEN_PAGES);
     (void)user;
     char host[200], base[256], name[SEATAPI_NAME_MAX + 1], line[512], words[160], lobby[300];
-    ui_discord_first_visit();
+    // Never over the setup, nor while ONLINE BATTLE waits for the seat: closing the welcome closes the tab with it.
+    int welcome_seat = seat_status(NULL, 0, NULL, 0);
+    int finished = setup_finished();   // (Connection takes the setup's place in the list: either may be built first)
+    if (!finished && welcome_seat != SEAT_WAITING && welcome_seat != SEAT_REFUSED) ui_discord_first_visit();
     OnlineSnapshot s;
     online_core_snapshot(&s);
     account_server_host(s.server, host, sizeof host);

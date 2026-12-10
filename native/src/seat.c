@@ -333,8 +333,8 @@ int seat_status(char *base, size_t bcap, char *name, size_t ncap) {
     if (ncap) name[0] = 0;
     if (!atomic_load(&g_active)) return SEAT_NONE;
     plat_lock_shared(&g_id_lock);
-    snprintf(base, bcap, "%s", g_base);
-    snprintf(name, ncap, "%s", g_name);
+    if (bcap) snprintf(base, bcap, "%s", g_base);
+    if (ncap) snprintf(name, ncap, "%s", g_name);
     plat_unlock_shared(&g_id_lock);
     return atomic_load(&g_ended) ? SEAT_REFUSED : atomic_load(&g_ready) ? SEAT_SEATED : SEAT_WAITING;
 }

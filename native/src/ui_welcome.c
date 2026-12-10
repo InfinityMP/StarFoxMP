@@ -1,5 +1,5 @@
-// The Discord welcome: StarFoxMP's invitation, shown once, the first time the player opens the ONLINE tab (never at
-// the game's start, never with every overlay). The setting discord_shown records it.
+// The Discord welcome: StarFoxMP's invitation, shown once: when ONLINE BATTLE is chosen by a player not set up yet,
+// before the setup (online.c), or on the first visit to the ONLINE tab's Connection page, after a setup made there (never at the game's start, never over the setup, never with every overlay). The setting discord_shown records it.
 //
 // On a runtime with SarUiApi.popup it is the page "welcome" as a popup, in two columns (SarUiBuilder.column, which
 // makes a popup 1280 units wide): on the left the art with a dark card over it, the logo, "StarFoxMP" and Join the
@@ -193,6 +193,7 @@ static uint32_t white_texture(void) {   // the UI thread's (a build)
 static void done(void) {
     const SarUiApi *ui = ui_api();
     if (ui && SAR_UI_HAS(ui, SarUiApi, popup) && ui->popup) ui->popup(ui->ctx, NULL);
+    if (online_sign_in_held()) ui_open_online();   // ONLINE BATTLE brought it up: the setup is next
 }
 
 static const char *address(const char *url) {   // as a player reads it: discord.gg/...
@@ -233,6 +234,7 @@ static int has_columns(const SarUiBuilder *b) {
 static void build(const SarUiBuilder *b, void *user) {
     (void)user;
     const char *url = features_discord();
+    ui_shown(UI_SEEN_WELCOME);
     pictures(PIC_LOGO | PIC_BG);
     if (has_columns(b)) {
         build_columns(b, url);
@@ -272,25 +274,32 @@ static int ask(const SarUiApi *ui) {
 }
 
 // ---- once -----------------------------------------------------------------------------------------------------------
-// Called by the builds of the ONLINE tab's start entries (Get connected, Connection): the UI thread.
-void ui_discord_first_visit(void) {
-    const SarUiApi *ui = ui_api();
+static int unseen(const SarUiApi *ui) {
     const char *url = features_discord();
     char v[8] = "";
-    if (!ui || !url || !url[0] || g_seen) return;
-    if (g_api->setting_get && g_api->setting_get(SEEN, v, sizeof v) && !strcmp(v, "1")) {
-        g_seen = 1;
-        return;
-    }
-    int shown = 0;
-    if (plat_load(&g_page)) {
-        pictures(PIC_LOGO | PIC_BG);
-        shown = ui->popup(ui->ctx, PAGE) != 0;   // 0: refused (the runtime's classic menu shows no mod's page)
-    }
-    if (!shown) shown = ask(ui);
-    if (!shown) return;
-    g_seen = 1;
+    if (!ui || !url || !url[0] || plat_load(&g_seen)) return 0;
+    if (!g_api->setting_get || !g_api->setting_get(SEEN, v, sizeof v) || strcmp(v, "1")) return 1;
+    plat_store(&g_seen, 1);
+    return 0;
+}
+static void seen(void) {
+    plat_store(&g_seen, 1);
     if (g_api->setting_set) g_api->setting_set(SEEN, "1");
+}
+// Called by the build of the ONLINE tab's start entry once connected (Connection): the UI thread.
+void ui_discord_first_visit(void) {
+    const SarUiApi *ui = ui_api();
+    if (ui_welcome_show() || !unseen(ui) || !ask(ui)) return;
+    seen();
+}
+// ONLINE BATTLE of a player not set up yet: the popup first (online.c). Any thread.
+int ui_welcome_show(void) {
+    const SarUiApi *ui = ui_api();
+    if (!unseen(ui) || !plat_load(&g_page)) return 0;
+    pictures(PIC_LOGO | PIC_BG);
+    if (!ui->popup(ui->ctx, PAGE)) return 0;   // refused (the runtime's classic menu shows no mod's page)
+    seen();
+    return 1;
 }
 
 // ---- start ----------------------------------------------------------------------------------------------------------
@@ -301,7 +310,7 @@ static void forget(void) {
     plat_store(&g_bg, 0);
     plat_store(&g_logo, 0);
     plat_store(&g_white, 0);
-    g_seen = 0;
+    plat_store(&g_seen, 0);
 }
 
 // The runtime closed the mod's UI: its textures went with the registrations.

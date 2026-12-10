@@ -13,7 +13,7 @@
 //   update_channel = alpha   release candidates too
 //   bug_report = 1     at the next close, save the bug report zip (logs, settings, no secrets) and log the issue link;
 //                      the setting is cleared once done
-//   Discord: the welcome is shown once, the first time the ONLINE tab is opened (ui_welcome.c, setting discord_shown).
+//   Discord: the welcome is shown once, on the first visit to ONLINE > Connection (ui_welcome.c, setting discord_shown).
 #include "sfmp.h"
 
 #include "online/account.h"
@@ -213,7 +213,7 @@ void features_start(void) {
         update_check_once();
     }
 
-    // The Discord welcome is asked the first time the player opens the ONLINE tab (ui_discord_first_visit), never at
+    // The Discord welcome is asked once the player is set up, on Connection (ui_discord_first_visit), never at
     // the start: here only the log names the invitation.
     if (DISCORD_INVITE[0]) sfmp_log("community: StarFoxMP's Discord is %s", DISCORD_INVITE);
 }

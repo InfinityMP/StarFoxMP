@@ -13,6 +13,10 @@ main 0xb7bf280
 # never builds the netgameflow object that creates the online party lobby (online.c ov_cvar_get).
 main 0xb6ac800
 
+# A script's text as the game's functions read it (FUN_710f992d10, game 2.0.0): the label "About Friends" of (Y) on INVITE FRIENDS, which opens
+# the mod's Friends page, reads "Friends" (online.c ov_script_text).
+main 0xb992d10
+
 # nn::crypto's functions made of AArch64 crypto instructions (AES, SHA-1, SHA-256, PMULL), which the recompiler does
 # not translate: the mod replaces each one whole (sdkcrypto.c). Their callers are the sdk's own nn::crypto classes,
 # by direct calls. Every function of the game's modules that holds such an instruction is here (28, all in the sdk;

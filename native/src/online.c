@@ -12,6 +12,7 @@
 //   - keeps the error applet (which the runtime lacks) from being shown, and logs what it would have said.
 #include "sfmp.h"
 #include "plat.h"
+#include "ui_online.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -130,6 +131,79 @@ static const char kDevToken2[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG
 static void dev_token(char *out, size_t cap) { snprintf(out, cap, "%s", g_cfg.slot == 2 ? kDevToken2 : kDevToken1); }
 
 static void ov_ok(SarCpu *c) { ret_x(c, 0); }
+// ONLINE BATTLE was chosen: the first thing the game's sign-in asks, on a task's thread of its own, is whether the
+// player has an online account (EnsureNetworkServiceAccountAvailable). Only a player who is set up and has a seat on a
+// server has one. For any other the sign-in is held here while the mod's window is over the game: the Discord welcome
+// (once), then the setup, or the seat's state; with the setup done and the seat taken it goes on to the lobby. A window
+// the player closed is an account screen that was closed: the game stays in its menu, has neither asked for a token nor
+// looked its lobby up, and the account made later plays in this run (seat_apply).
+#define RESULT_ACCOUNT_CANCELLED 0x27cu   // nn::account::ResultCancelledByUser, 2124-0001
+#define SEAT_PATIENCE_MS 3000             // a seat being asked for at the game's start
+static atomic_ullong g_sign_in_refused;   // plat_ms() of the last refusal
+static atomic_int g_sign_in_held;
+static atomic_uint g_frames;              // the game's frames (party_frame)
+int online_sign_in_held(void) { return atomic_load(&g_sign_in_held); }
+static int may_sign_in(int *state) {
+    *state = seat_status(NULL, 0, NULL, 0);
+    if (g_cfg.server_set || (*state == SEAT_NONE && g_cfg.ticket[0])) return 1;   // the dev loop's lobby, or its ticket
+    if (*state != SEAT_SEATED) return 0;
+    int step = ui_api() ? ui_online_step() : UI_STEP_DONE;
+    return step != UI_STEP_ACCOUNT && step != UI_STEP_PRIVACY;   // (the seat is there before the policy is accepted)
+}
+// 1 once the player may sign in; 0 when the window is gone: not built for a second in which the game drew frames (a
+// minimised game draws none).
+static int hold_sign_in(int *state) {
+    uint64_t from = plat_ms(), seen = 0;
+    unsigned frames = atomic_load(&g_frames);
+    while (ui_api()) {
+        if (may_sign_in(state)) return 1;
+        plat_sleep_ms(50);
+        int page;
+        uint64_t now = plat_ms(), at = ui_seen(&page);
+        if (at != seen) { seen = at; frames = atomic_load(&g_frames); }
+        int shown = at >= from;
+        if (now - (shown ? at : from) < (shown ? 1000u : 5000u) || atomic_load(&g_frames) - frames < 30) continue;
+        if (shown && page == UI_SEEN_WELCOME) {   // the welcome was dismissed with Back: the setup is next all the same
+            from = plat_ms();
+            if (!ui_open_online()) return 0;
+            continue;
+        }
+        if (shown && *state == SEAT_WAITING && ui_online_step() == UI_STEP_DONE && now - at < 30000) continue;   // set up: the seat is near
+        return 0;
+    }
+    return 0;
+}
+static void ov_account_available(SarCpu *c) {
+    int state, ready = may_sign_in(&state), shown = 0;
+    for (int t = 0; !ready && state == SEAT_WAITING && t < SEAT_PATIENCE_MS; t += 50) {
+        plat_sleep_ms(50);
+        ready = may_sign_in(&state);
+    }
+    if (!ready) {
+        sfmp_log("online: the sign-in is held: %s", state == SEAT_NONE ? "no server and gamertag yet" : state == SEAT_REFUSED ?
+                 "the server refused the account" : state == SEAT_SEATED ? "the setup is not done" : "no seat on the server yet");
+        atomic_store(&g_sign_in_held, 1);
+        shown = (ui_online_step() != UI_STEP_DONE && ui_welcome_show()) || ui_open_online();
+        uint64_t w = prof_wait_begin();
+        ready = shown && hold_sign_in(&state);
+        prof_wait_end(w);
+        atomic_store(&g_sign_in_held, 0);
+        if (ready) ui_close();
+        sfmp_log("online: %s", ready ? "the player is set up: the sign-in goes on" : shown ? "no sign-in: the window was closed"
+                                                                                          : "no sign-in: no window to set up in");
+    }
+    if (ready) { ret_x(c, 0); return; }
+    atomic_store(&g_sign_in_refused, plat_ms());
+    if (!shown)
+        sfmp_notice(10, K("sfmp.notice.not_connected", "StarFoxMP: to play online, choose a server and a gamertag first (ONLINE in the menu, F1)"),
+                    NULL);
+    ret_x(c, RESULT_ACCOUNT_CANCELLED);
+}
+// The game's error for a sign-in the mod refused: the ONLINE tab says it already.
+static int refused_just_now(void) {
+    unsigned long long at = atomic_load(&g_sign_in_refused);
+    return at && plat_ms() - at < 5000;
+}
 static void ov_nsa_get_id(SarCpu *c) {
     uint64_t *o = arg_p(c, 0);
     if (o) *o = account_id();
@@ -159,10 +233,7 @@ static void ov_nsa_load_token(SarCpu *c) {
     char *buf = arg_p(c, 1);
     uint64_t cap = arg_x(c, 2);
     char dev[128];
-    // a gamertag's seat: its ticket (at once without a seat server)
-    if (!seat_ticket_wait(30000) && !g_cfg.ticket[0] && !g_cfg.server_set)   // no server or gamertag chosen yet
-        sfmp_notice(10, K("sfmp.notice.not_connected", "StarFoxMP: to play online, choose a server and a gamertag first (ONLINE in the menu, F1)"),
-                    NULL);
+    seat_ticket_wait(30000);   // a gamertag's seat: its ticket (at once without a seat server)
     const char *token = g_cfg.ticket;
     if (!token[0]) { dev_token(dev, sizeof dev); token = dev; }
     size_t len = strlen(token);
@@ -655,23 +726,71 @@ static void ov_create_lobby(SarCpu *c) {
     sfmp_log("online: the game creates a lobby in slot %d (%s)%s", slot, cfg, renamed ? ": made as the party's, \"play\"" : "");
     ret_x(c, g_api->call_original(c));
 }
+// (Y) on INVITE FRIENDS, "About Friends": the platform object's entry that opens the console's help page on friends
+// (FUN_710f5761b0, reached through its table only), which no PC has. The mod's Friends opens in its place.
+#define FRIEND_HELP_ADDR 0x710f5761b0ull
+static void ov_friend_help(SarCpu *c) {
+    sfmp_log("online: (Y) on INVITE FRIENDS: the Friends page %s", ui_open(UI_FRIENDS_PAGE) ? "opens" : "cannot open");
+    ret_x(c, 0);
+}
+// Its label follows: a script's text as the game's functions read it (FUN_710f992d10: the value, the script's context).
+// A value of type 0x11 is a text (vlocs_string_t), itself or behind a reference; the text holds the English it was
+// written in, at +0x1c, or behind +0x20 when long (the byte +0x1b says which), so the label is known in any language.
+// Main calls it directly: a build-time hook (hooks.txt).
+#define SCRIPT_TEXT_ADDR 0x710f992d10ull
+static void ov_script_text(SarCpu *c) {
+    static const char kLabel[] = "About Friends";
+    uint64_t value = arg_x(c, 0), r = g_api->call_original(c), text = 0;
+    if (r && guest_ok(value) && rd8(value + 0x10) == 0x11) {
+        text = rd64(value);
+        if ((text & 1) || (text && (rd8(value + 9) & 1))) text = rd64(text & ~1ull);
+    }
+    if (guest_ok(text)) {
+        char had[sizeof kLabel + 1];
+        guest_str(rd8(text + 0x1b) & 0x60 ? rd64(text + 0x20) : text + 0x1c, had, sizeof had);
+        if (!strcmp(had, kLabel)) {
+            static atomic_int told;
+            if (!atomic_exchange(&told, 1)) sfmp_log("online: the label \"%s\" is the Friends page's title now", kLabel);
+            r = (uint64_t)(uintptr_t)sfmp_tr(NULL, K("sfmp.friends.title", "Friends"));
+        }
+    }
+    ret_x(c, r);
+}
+// From that object the game makes a record of the local player (FUN_710f567a40, 0x198 bytes: +0xe8 the name, +0x128 the
+// Uid's hash, +0x130 the name again) when the player is picked at the title, and the simulation keeps its own copy in
+// each of its 3 frames. The lobby's player card shows the simulation's.
+#define PLAYER_RECORD_PTR 0x711309f8b8ull
+#define SIM_PLAYER_PTR 0x711309f858ull
+#define SIM_FRAME_SIZE 0xdc88ull
+static int nick_put(uint64_t at, const char *want, char *had) {
+    char has[33];
+    memcpy(has, (const void *)(uintptr_t)at, sizeof has);
+    has[32] = 0;
+    if (!strcmp(has, want)) return 0;
+    memcpy(had, has, sizeof has);
+    memset(has, 0, sizeof has);
+    memcpy(has, want, strlen(want));
+    memcpy((void *)(uintptr_t)at, has, sizeof has);
+    return 1;
+}
+static int nick_put_record(uint64_t r, const char *want, char *had) {
+    if (!guest_ok(r) || rd64(r + 0x128) != atomic_load(&g_nick_hash)) return 0;
+    return nick_put(r + 0xe8, want, had) + nick_put(r + 0x130, want, had);
+}
 static void nick_frame(void) {
     static unsigned n;
     uint64_t u = atomic_load(&g_nick_user);
     if (n++ % 30 || !u || !guest_ok(u)) return;
     if (rd32(u + 0x18) != 1 || rd64(u + 0x20) != atomic_load(&g_nick_hash)) return;   // closed, or another user's now
-    char tag[64], has[33], want[33];
+    char tag[64], had[33] = "", want[33];
     if (!seat_gamertag(tag, sizeof tag) || !tag[0]) return;
     snprintf(want, sizeof want, "%.32s", tag);
-    char *name = (char *)(uintptr_t)(u + 0x2c);
-    memcpy(has, name, sizeof has);
-    has[32] = 0;
-    if (!strcmp(has, want)) return;
-    memset(name, 0, 33);
-    memcpy(name, want, strlen(want));
-    sfmp_log("online: the game's player name is the gamertag now: %s (it had %s)", want, has);
+    int put = nick_put(u + 0x2c, want, had);
+    put += nick_put_record(rd64(PLAYER_RECORD_PTR), want, had);
+    uint64_t sim = rd64(SIM_PLAYER_PTR);
+    for (int i = 0; guest_ok(sim) && i < 3; i++) put += nick_put_record(sim + i * SIM_FRAME_SIZE, want, had);
+    if (put) sfmp_log("online: the game's player name is the gamertag now: %s (it had %s, in %d places)", want, had, put);
 }
-
 // How long the game searches for a match before it gives up with 2321-4992 and signs out: 210 s, in seconds in main's
 // data (what MatchmakingClient::GetMatchmakingExpireDuration answers; game 2.0.0). A server with few players online
 // needs longer to find opponents, and the player can cancel at any time.
@@ -688,6 +807,7 @@ static void search_limit(void *user) {
 static void party_frame_run(SarCpu *c);
 static void party_frame(SarCpu *c, uint64_t frame, void *user) {
     (void)frame; (void)user;
+    atomic_fetch_add(&g_frames, 1);
     nick_frame();
     static int prof = -2;
     if (prof == -2) prof = prof_id("the mod's party roster (each frame)");
@@ -828,18 +948,18 @@ static void ov_show_error_result(SarCpu *c) {
     uint32_t r = (uint32_t)arg_x(c, 0);
     sfmp_log("online: the game shows error %#x (%04u-%04u), caller %#llx", r, 2000u + (r & 0x1ffu),
              (r >> 9) & 0x1fffu, (unsigned long long)c->x[30]);
-    sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
+    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 static void ov_show_error_code(SarCpu *c) {
     uint64_t v = arg_x(c, 0);
     sfmp_log("online: the game shows error code %04u-%04u, caller %#llx", (unsigned)(v & 0xffffffffu),
              (unsigned)(v >> 32), (unsigned long long)c->x[30]);
-    sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
+    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 
 typedef struct { const char *name; SarGuestFn fn; } Reg;
 static const Reg kRegs[] = {
-    {"_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE", ov_ok},
+    {"_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE", ov_account_available},
     {"_ZN2nn7account26GetNetworkServiceAccountIdEPNS0_23NetworkServiceAccountIdERKNS0_10UserHandleE", ov_nsa_get_id},
     {"_ZN2nn7account37LoadNetworkServiceAccountIdTokenCacheEPmPcmRKNS0_10UserHandleE", ov_nsa_load_token},
     {"_ZN2nn7account44EnsureNetworkServiceAccountIdTokenCacheAsyncEPNS0_12AsyncContextERKNS0_10UserHandleE", ov_ok},
@@ -989,6 +1109,14 @@ int online_install(void) {
     if (g_api->override_address) {
         int ok = g_api->override_address(CREATE_LOBBY_ADDR, prof_wrap("the game's lobby creation", "passed on", ov_create_lobby));
         sfmp_log("online: the game's lobby creation %s", ok ? "overridden" : "not overridden");
+    }
+    if (g_api->override_address) {
+        int ok = g_api->override_address(FRIEND_HELP_ADDR, prof_wrap("the game's help on friends", "passed on", ov_friend_help));
+        int text = g_api->override_address(SCRIPT_TEXT_ADDR, prof_wrap("the game's script texts", "passed on", ov_script_text));
+        int hooked = g_api->is_hooked ? g_api->is_hooked(SCRIPT_TEXT_ADDR) : -1;
+        sfmp_log("online: the game's help on friends %s, its script texts %s%s", ok ? "overridden" : "not overridden",
+                 text ? "overridden" : "not overridden",
+                 hooked == 0 ? " (but not a build-time hook in this build: the label stays \"About Friends\" until a rebuild)" : "");
     }
     if (g_api->on_guest_frame) g_api->on_guest_frame(party_frame, NULL);
     if (g_cfg.verbose) {

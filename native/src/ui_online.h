@@ -9,6 +9,12 @@
 const SarUiApi *ui_api(void);            // the runtime's table while the mod's UI is open, else NULL
 int ui_open(const char *page);           // a page of the mod's over the tab (NULL: back to what was under it)
 int ui_open_entry(const char *entry);    // the tab on one of its sidebar entries; 0: not here (open a page instead)
+int ui_open_online(void);                // the ONLINE tab: the setup while something is missing, else Connection
+enum { UI_SEEN_PAGES = 1, UI_SEEN_WELCOME };
+void ui_shown(int page);                // a build of the mod's window ran: UI_SEEN_*
+uint64_t ui_seen(int *page);            // plat_ms() of the last one, 0 never
+int ui_welcome_show(void);              // the Discord welcome, when it was never shown; 1 it comes (any thread)
+void ui_close(void);                    // the window the mod's pages are in over the game; nothing over an overlay the player opened
 int ui_open_url(const char *url);        // an address in the player's browser
 // 1: the runtime's toasts can be answered during play (SarUiToast.hold_button, dismiss_button). again: asked anew
 // (another run of the mod, another table), else as it was found for this table.

@@ -97,6 +97,7 @@ int online_install(void);
 // Where the game's NPLN names go, for netsock.c's resolver: 1 with the lobby's host and port (and the lobby is then
 // fixed: online_set_lobby refuses from there on), 0 when there is none.
 int online_lobby(char *host, size_t host_cap, char *port, size_t port_cap);
+int online_sign_in_held(void);  // 1 while a sign-in waits for the player to be set up (the mod's window is over the game)
 int online_lobby_fixed(void);   // 1 once the game looked an NPLN name up: the lobby cannot change in this run
 // netsock.c: the game's sockets and nifm on the host (online mode; trace mode with net = 1). Returns how many
 // functions it answers, -1 when the host's sockets do not start.
@@ -135,7 +136,7 @@ void sfmp_notice(int seconds, const char *key, const char *en, ...) __attribute_
 const char *sfmp_num(char *buf, size_t cap, long long value);   // a number as a value of sfmp_trf
 // ui.c: the mod's page in the runtime's menu (extension "ui"). 1 registered; 0 on a runtime without the extension.
 int ui_start(void);
-void ui_discord_first_visit(void);        // ui_welcome.c: the Discord welcome, once, the first time the ONLINE tab is opened
+void ui_discord_first_visit(void);        // ui_welcome.c: the Discord welcome, once, on the first visit to Connection
 // autopilot.c: development input from <mod_dir>/autopilot-<N>.txt (setting autopilot = 1)
 void autopilot_install(void);
 int seat_start(void);              // seat.c: the gamertag's account and seat (0: none configured)

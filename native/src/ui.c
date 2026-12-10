@@ -88,8 +88,19 @@ int ui_open_url(const char *url) {
     return 0;
 }
 // A page of the mod's over what is on screen (NULL: closed, back to what was under it).
+static atomic_ullong g_shown_at;
+static atomic_int g_shown_page;
+void ui_shown(int page) {
+    atomic_store(&g_shown_page, page);
+    atomic_store(&g_shown_at, plat_ms());
+}
+uint64_t ui_seen(int *page) {
+    *page = atomic_load(&g_shown_page);
+    return atomic_load(&g_shown_at);
+}
 int ui_open(const char *page) {
     const SarUiApi *ui = g_ui;
+    if (!page && online_sign_in_held()) return ui_open_online();   // the window has no page under it: the setup again
     return ui && SAR_UI_HAS(ui, SarUiApi, open) && ui->open && ui->open(ui->ctx, page);
 }
 // An entry of the ONLINE tab's sidebar, the tab opened on it; 0 on a runtime without open_entry or when the entry is
@@ -98,6 +109,11 @@ int ui_open_entry(const char *entry) {
     const SarUiApi *ui = g_ui;
     return ui && SAR_UI_HAS(ui, SarUiApi, open_entry) && ui->open_entry && ui->open_entry(ui->ctx, PAGE, entry);
 }
+void ui_close(void) {
+    const SarUiApi *ui = g_ui;
+    if (ui && SAR_UI_HAS(ui, SarUiApi, popup) && ui->popup) ui->popup(ui->ctx, NULL);
+}
+int ui_open_online(void) { return ui_open_entry("setup") || ui_open_entry("connection") || ui_open(PAGE); }
 // Whether the runtime reads a toast's hold_button and dismiss_button: sar_ui.h names open_entry as the marker of the
 // runtime that came with them (with the overlay's shortcuts and a progress without text).
 int ui_toast_holds(const SarUiApi *ui, int again) {

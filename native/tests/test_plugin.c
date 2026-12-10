@@ -890,6 +890,22 @@ static void test_online_mode(void) {
     static const char kTok1[] = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJzdGFyZm94bXAtbG9jYWwiLCJpc3MiOiJzdGFyZm94bXAifQ.";
     CHECK(tlen == strlen(kTok1) && !memcmp(tbuf, kTok1, tlen));
 
+    // ONLINE BATTLE: no account screen answer but for a player with a seat, or the dev loop's lobby and ticket
+    SarGuestFn avail = find("_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE");
+    int dev_lobby = g_cfg.server_set, fixed = online_lobby_fixed();
+    g_cfg.server_set = 0;
+    g_notice[0] = 0;
+    avail(&c);
+    CHECK(c.x[0] == 0x27c && strstr(g_notice, "choose a server and a gamertag") && online_lobby_fixed() == fixed);
+    snprintf(g_cfg.ticket, sizeof g_cfg.ticket, "sfmp1.x");
+    avail(&c);
+    CHECK(c.x[0] == 0);
+    g_cfg.ticket[0] = 0;
+    g_cfg.server_set = 1;
+    avail(&c);
+    CHECK(c.x[0] == 0);
+    g_cfg.server_set = dev_lobby;
+
     // environment
     SarGuestFn env = find("_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE");
     char e[8];
@@ -1136,7 +1152,7 @@ static void test_crypto(void) {
             CHECK(strstr(hooks, line) != NULL);
         }
         CHECK(strstr(hooks, "\nsdk 0x17c90\n") != NULL);
-        CHECK(strstr(hooks, "\nmain 0xb7bf280\n") && strstr(hooks, "\nmain 0xb6ac800\n"));
+        CHECK(strstr(hooks, "\nmain 0xb7bf280\n") && strstr(hooks, "\nmain 0xb6ac800\n") && strstr(hooks, "\nmain 0xb992d10\n"));
         CHECK(strstr(hooks, "\nsdk _ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE\n") != NULL);
     }
     // AES, FIPS-197 appendix C: key expansion, a block each way (a decryptor is initialized apart, as the SDK does)
@@ -1789,12 +1805,14 @@ static void test_ui(void) {
         for (int i = 0; i < g_npages; i++) drawer += !strcmp(g_pages[i].id, "sfmp.friends") && g_pages[i].present == SAR_UI_PRESENT_DRAWER;
         CHECK(drawer == 1);
     }
-    // the welcome is not asked at the start, nor shown as a notice; the first build of the tab asks it, once
+    // the welcome is not asked at the start, nor shown as a notice; the setup never asks it, Connection does, once
     CHECK(g_nasked == 0 && !setting_is("discord_shown", "1") && strstr(g_notice, "Discord") == NULL);
     ui_build("setup", 1);
+    CHECK(g_nasked == 0 && !setting_is("discord_shown", "1"));
+    ui_build("connection", 1);
     CHECK(g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
-    ui_build("setup", 0);
-    ui_build("setup", 1);
+    ui_build("connection", 0);
+    ui_build("connection", 1);
     CHECK(g_nasked == 1);
     if (g_ask_cb) {
         g_ask_cb(NULL, "discord", -1);   // dismissed: nothing opens
@@ -1941,8 +1959,8 @@ static void test_ui(void) {
     CHECK(sfmp_tr(NULL, "sfmp.setup.provider_about", kFailed) == kFailed);   // the UI closed: the English text again
 }
 
-// ui_welcome.c: on a runtime with popups the Discord welcome is a two-column popup, shown once, the first time the
-// ONLINE tab is opened; Not now closes it, Join opens the invitation and closes it. Its pictures are files of the
+// ui_welcome.c: on a runtime with popups the Discord welcome is a two-column popup, shown once, the first time
+// ONLINE > Connection is seen; Not now closes it, Join opens the invitation and closes it. Its pictures are files of the
 // mod's folder (package: native/package/assets), and it is whole without them. A popup refused is the question.
 static void welcome_init(void) {
     ui_reset();
@@ -1987,6 +2005,84 @@ static uint32_t page_icon(const char *id) {
     return 0;
 }
 
+// ONLINE BATTLE of a player not set up yet: the sign-in is held while the welcome, then the setup are on screen, goes on
+// once the player may sign in, and is an account screen that was closed when the window goes.
+typedef void (*HeldFrameFn)(SarCpu *c, uint64_t frame, void *user);
+static HeldFrameFn g_held_frame[8];
+static int g_nheld_frames;
+static int32_t g_held_done;
+static uint64_t g_held_answer;
+static int fk_held_frame(HeldFrameFn fn, void *user) {
+    (void)user;
+    if (g_nheld_frames < 8) g_held_frame[g_nheld_frames++] = fn;
+    return 1;
+}
+static void held_thread(void *arg) {
+    SarCpu c = {0};
+    ((SarGuestFn)arg)(&c);
+    g_held_answer = c.x[0];
+    plat_store(&g_held_done, 1);
+}
+static void held_frames(int n, const char *page, const char *entry) {
+    static uint64_t frame;
+    SarCpu c = {0};
+    for (int i = 0; i < n && !plat_load(&g_held_done); i++) {
+        for (int k = 0; k < g_nheld_frames; k++) g_held_frame[k](&c, ++frame, NULL);
+        if (page) page_build(page, 0);
+        if (entry) ui_build(entry, 0);
+        usleep(10000);
+    }
+}
+static void test_held_sign_in(void) {
+    char ca[600];
+    for (int way = 0; way < 3; way++) {
+        welcome_init();
+        snprintf(ca, sizeof ca, "%s/lobby-ca.pem", g_mod_dir);
+        write_pem(ca);
+        mode_env("online");
+        if (way == 2) set("discord_shown", "1");
+        g_ui_fake.open_entry = fu_open_entry;
+        g_nheld_frames = 0;
+        g_api_fake.on_guest_frame = fk_held_frame;
+        CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+        SarGuestFn avail = find("_ZN2nn7account36EnsureNetworkServiceAccountAvailableERKNS0_10UserHandleE");
+        CHECK(avail != NULL && g_nheld_frames > 0);
+        if (!avail) return;
+        CHECK(step_until(UI_STEP_PROVIDER));
+        g_cfg.server_set = 0;
+        g_open_entry[0] = 0;
+        g_npopups = 0;
+        plat_store(&g_held_done, 0);
+        PlatThread *t = plat_thread_new(held_thread, (void *)avail);
+        for (int i = 0; i < 200 && !online_sign_in_held(); i++) usleep(10000);
+        usleep(100000);
+        CHECK(online_sign_in_held() && !plat_load(&g_held_done));
+        if (way < 2) {                                   // the welcome comes first, and only it
+            CHECK(g_npopups == 1 && !strcmp(g_popup_page, "welcome") && g_open_entry[0] == 0 && setting_is("discord_shown", "1"));
+            held_frames(20, "welcome", NULL);
+            if (way == 0) {                              // Not now: the setup
+                g_press = "welcome.later";
+                page_build("welcome", 0);
+            } else {                                     // dismissed with Back: the setup all the same
+                for (int i = 0; i < 40 && !g_open_entry[0]; i++) held_frames(10, NULL, NULL);
+            }
+        } else {
+            CHECK(g_npopups == 0);                       // shown before: the setup at once
+        }
+        CHECK(!strcmp(g_open_entry, "options/setup"));
+        held_frames(150, NULL, "setup");                 // on screen: the sign-in waits as long as it takes
+        CHECK(!plat_load(&g_held_done) && online_sign_in_held());
+        if (way == 0) g_cfg.server_set = 1;              // set up (here: the dev loop's lobby)
+        for (int i = 0; i < 60 && !plat_load(&g_held_done); i++) held_frames(10, NULL, NULL);   // the window is gone
+        plat_thread_join(t);
+        CHECK(plat_load(&g_held_done) && g_held_answer == (way == 0 ? 0u : 0x27cu) && !online_sign_in_held());
+        CHECK(strstr(g_notice, "choose a server") == NULL);
+        g_cfg.server_set = 0;
+        g_api_fake.on_guest_frame = NULL;
+        welcome_end();
+    }
+}
+
 static void test_welcome(void) {
     char package[1024] = "";
     float uv[4];
@@ -2014,14 +2110,15 @@ static void test_welcome(void) {
     }
     CHECK(step_until(UI_STEP_PROVIDER));
     CHECK(g_npopups == 0 && g_nasked == 0 && !setting_is("discord_shown", "1") && strstr(g_notice, "Discord") == NULL);
+    ui_build("setup", 1);       // never over the setup
     ui_build("updates", 1);     // another entry of the tab is not its start entry
     ui_build("community", 1);
     CHECK(g_npopups == 0 && !setting_is("discord_shown", "1"));
-    // the first build of the tab's start entry shows it, once
-    ui_build("setup", 1);
+    // the first build of Connection shows it, once
+    ui_build("connection", 1);
     CHECK(g_npopups == 1 && !strcmp(g_popup_page, "welcome") && g_nasked == 0 && setting_is("discord_shown", "1"));
-    ui_build("setup", 0);
-    ui_build("setup", 1);
+    ui_build("connection", 0);
+    ui_build("connection", 1);
     CHECK(g_npopups == 1 && g_nasked == 0);
     // two columns: the card on the art at the left, the message and Not now at the right
     page_build("welcome", 1);
@@ -2066,7 +2163,7 @@ static void test_welcome(void) {
     mode_env("trace");
     g_ui_fake.popup = fu_popup; g_popup_ok = 1; g_columns = 1;
     CHECK(setting_is("discord_shown", "1") && sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     CHECK(g_npopups == 0 && g_nasked == 0);
     welcome_end();
 
@@ -2077,7 +2174,7 @@ static void test_welcome(void) {
     g_ui_fake.texture_create = fu_texture_create;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
     CHECK(step_until(UI_STEP_PROVIDER));
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     CHECK(g_npopups == 1);
     for (int i = 0; i < 3; i++) {
         page_build("welcome", i == 0);
@@ -2090,7 +2187,7 @@ static void test_welcome(void) {
     // a runtime that makes no textures: nothing is drawn under the column, which keeps the player's theme
     welcome_init();
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     page_build("welcome", 1);
     CHECK(g_npopups == 1 && g_built.columns == 2 && !g_column[0].background && !g_column[0].flags && g_built.buttons == 2);
     welcome_end();
@@ -2098,7 +2195,7 @@ static void test_welcome(void) {
     welcome_init();
     g_columns = 0;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    ui_build("connection", 1);   // the other start entry of the tab
+    ui_build("connection", 1);
     CHECK(g_npopups == 1);
     page_build("welcome", 1);
     CHECK(g_built.columns == 0 && g_built.buttons == 2 && strstr(g_text, "Not now\ndiscord.gg/CE4yubxBR4\n") != NULL);
@@ -2112,9 +2209,9 @@ static void test_welcome(void) {
     welcome_init();
     g_popup_ok = 0;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nasked == 0);
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     CHECK(g_npopups == 0 && g_nasked == 1 && !strcmp(g_ask_id, "discord") && setting_is("discord_shown", "1"));
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     CHECK(g_nasked == 1);
     if (g_ask_cb) {
         g_ask_cb(NULL, "discord", 0);
@@ -2125,7 +2222,7 @@ static void test_welcome(void) {
     welcome_init();
     g_ui_fake.popup = NULL; g_ui_fake.ask = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_npages == 6);
-    ui_build("setup", 1);
+    ui_build("connection", 1);
     CHECK(g_npopups == 0 && g_nasked == 0 && !setting_is("discord_shown", "1"));
     welcome_end();
 }
@@ -2284,8 +2381,17 @@ static void test_ui_online(const char *seat_url) {
     CHECK(ui_until("setup", "The fake server keeps a name") && g_built.docs == 1);
     CHECK(strstr(g_text, "Accept") != NULL && !setting_is("consent18", "1"));
     CHECK(nav_shown("connection") == 0 && (g_shortcut.flags & SAR_UI_HIDDEN));
+    int (*no_popup)(void *, const char *) = g_ui_fake.popup;
+    g_ui_fake.popup = fu_popup;
+    int closes = g_popup_closes;
     entry_act("setup", "privacy.accept");
     CHECK(setting_is("consent18", "1") && step_until(UI_STEP_DONE));
+    ui_build("connection", 1);                           // nothing is left to do: the window closes, once
+    CHECK(g_popup_closes == closes + 1);
+    ui_build("setup", 0);
+    ui_build("connection", 0);
+    CHECK(g_popup_closes == closes + 1);
+    g_ui_fake.popup = no_popup;
     static const char *const kConnected[] = {"connection", "servers", "profile", "updates", "bug", "community", "debug"};
     for (int i = 0; i < 7; i++) CHECK(nav_shown(kConnected[i]) == 1);
     CHECK(nav_shown("friends") == 0);                    // the shortcut (Y) is the way to the friends drawer
@@ -2651,6 +2757,7 @@ int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s",
     test_features();
     test_ui();
     test_welcome();
+    test_held_sign_in();
     test_ui_online(seat_url[0] ? seat_url : NULL);
     test_seat();
     test_invite_parse();
