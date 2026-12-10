@@ -42,9 +42,10 @@ import modcore  # noqa: E402
 
 MOD_ID = "starfoxmp"
 MOD_NAME = "StarFoxMP"
+MOD_REPO = "InfinityMP/starfoxmp"   # update.c's REPO
 RUNTIME_NAME = "SpaceAnimalsRecomp"
 # StarFoxMP's names in the mod core (npln/mod-core/src/product.h)
-PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo="InfinityMP/starfoxmp", env="SFMP",
+PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo=MOD_REPO, env="SFMP",
                                   runtime=RUNTIME_NAME)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
            "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "ui_friends.c", "ui_welcome.c", "stbi.c", "i18n.c", "core_host.c"]
@@ -118,7 +119,7 @@ KEY_RULE = re.compile(r"[A-Za-z0-9._\-:/]{1,63}")
 TEXT_MAX, FILE_MAX, ENTRIES_MAX = 4095, 1 << 20, 8192
 C_STRING = r'"(?:[^"\\\n]|\\.)*"'
 MOD_TEXT = re.compile(r'\bK(?:_EN)?\(\s*(%s)\s*,\s*((?:%s\s*)+)\)' % (C_STRING, C_STRING))
-CORE_TEXT = re.compile(r'\bTR\(\s*(%s)\s*,\s*((?:(?:%s|NPLN_[A-Z_]+)\s*)+)\)' % (C_STRING, C_STRING))
+CORE_TEXT = re.compile(r'\bTR\(\s*(%s)\s*,\s*((?:(?:%s|NPLN_[A-Z_]+|REPO)\s*)+)\)' % (C_STRING, C_STRING))
 HOLE = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 CONVERSION = re.compile(r"%(?:%|[-+ #0-9.hlzjt]*[A-Za-z])")
 # Arabic Presentation Forms-A and -B (letters in a joined form, the lam-alef ligatures), and the private use areas
@@ -126,13 +127,13 @@ PRESENTATION = re.compile("[ﭐ-﷿ﹰ-﻿]")
 PRIVATE_USE = re.compile("[-\U000F0000-\U000FFFFD\U00100000-\U0010FFFD]")
 # the catalogs that are in a script of their own: its name, a letter of it
 SCRIPTS = {"ar": ("Arabic", re.compile("[ء-يٮ-ۓ]")), "hi": ("Devanagari", re.compile("[ऄ-हक़-ॡ]"))}
-CORE_NAMES = {"NPLN_PRODUCT_NAME": MOD_NAME, "NPLN_PRODUCT_ID": MOD_ID, "NPLN_RUNTIME_NAME": RUNTIME_NAME}
+CORE_NAMES = {"NPLN_PRODUCT_NAME": MOD_NAME, "NPLN_PRODUCT_ID": MOD_ID, "NPLN_RUNTIME_NAME": RUNTIME_NAME, "REPO": MOD_REPO}
 
 
 def c_text(literals, where):
     """The text of adjacent C string literals (and the mod core's name macros)."""
     out = []
-    for part in re.findall(r"%s|NPLN_[A-Z_]+" % C_STRING, literals):
+    for part in re.findall(r"%s|NPLN_[A-Z_]+|REPO" % C_STRING, literals):
         if not part.startswith('"'):
             if part not in CORE_NAMES:
                 sys.exit(f"{where}: {part} in a text: build_plugin.py does not know its value")
