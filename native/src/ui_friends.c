@@ -158,9 +158,7 @@ static void friends_build(const SarUiBuilder *b, void *user) {
     static InviteFriend list[SEATAPI_FRIENDS_MAX];
     const SarUiTextRule name_rule = {.size = sizeof name_rule, .flags = SAR_INPUT_NAME, .min_chars = 3, .max_chars = SEATAPI_NAME_MAX,
                                      .rule = T(K("sfmp.tag.rule_keys", "3 to 16 letters, digits, _ and -"))};
-    const char *const kState[] = {T(K("sfmp.invite.in_game", "In the game")), T(K("sfmp.invite.online", "Online")),
-                                  T(K("sfmp.invite.offline", "Offline"))};
-    static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
+    static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
     char id[SEATAPI_NAME_MAX + 8];
     if (b->opened) {
         memset(&G, 0, sizeof G);
@@ -239,8 +237,9 @@ static void friends_build(const SarUiBuilder *b, void *user) {
         const char *mark = f->sent == INVITE_SENT ? T(K("sfmp.invite.invited", "Invited"))
                            : going ? T(K("sfmp.invite.inviting", "Inviting..."))
                            : f->sent == INVITE_FAILED ? T(K("sfmp.invite.not_sent", "Not sent")) : NULL;
-        int can_invite = held && !going && f->sent != INVITE_SENT;
-        int r = person(b, id, f->name, mark ? mark : kState[state], f->sent == INVITE_FAILED ? SAR_UI_TONE_WARN : kTone[state], going,
+        int can_invite = held && !going && f->sent != INVITE_SENT && f->state != INVITE_FRIEND_ELSEWHERE;
+        char said[200];
+        int r = person(b, id, f->name, mark ? mark : invite_state_text(b, f, said, sizeof said), f->sent == INVITE_FAILED ? SAR_UI_TONE_WARN : kTone[state], going,
                        can_invite ? with_invite : only_remove, can_invite ? 2 : 1);
         if (can_invite && r == 2) invite_send_to(f->name);
         else if (r == (can_invite ? 3 : 2)) snprintf(G.remove, sizeof G.remove, "%s", f->name);
@@ -379,7 +378,11 @@ void ui_friends_changed(void) {
         snprintf(id, sizeof id, "friends.%d.%s", it->kind, it->name);
         switch (it->kind) {
         case FRIENDNEWS_PLAYING:
-            sfmp_trf(NULL, title, sizeof title, K("sfmp.friends.t_playing", "{name} is playing"), "name", it->name, NULL);
+            if (it->game_name[0])
+                sfmp_trf(NULL, title, sizeof title, K("sfmp.friends.t_playing_game", "{name} is playing {game}"), "name", it->name, "game",
+                         it->game_name, NULL);
+            else
+                sfmp_trf(NULL, title, sizeof title, K("sfmp.friends.t_playing", "{name} is playing"), "name", it->name, NULL);
             tell(id, SAR_UI_TONE_INFO, it->name, title, NULL, 4);
             break;
         case FRIENDNEWS_REQUEST:

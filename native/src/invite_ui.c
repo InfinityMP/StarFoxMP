@@ -271,11 +271,17 @@ static void filter(SarPad *pad, void *user) {
 int invite_ui_can_ask(void) { return g_mode != MODE_NONE; }
 
 // ---- the friends picker -------------------------------------------------------------------------------------------
+// What a friend does, as the picker and the friends drawer say it. Uses out for a text with the game's name.
+const char *invite_state_text(const SarUiBuilder *b, const InviteFriend *f, char *out, size_t cap) {
+    if (f->state == INVITE_FRIEND_ONLINE) return T(K("sfmp.invite.online", "Online"));
+    if (f->state != INVITE_FRIEND_PLAYING && f->state != INVITE_FRIEND_ELSEWHERE) return T(K("sfmp.invite.offline", "Offline"));
+    if (f->game[0]) return sfmp_trf(b, out, cap, K("sfmp.friends.playing_game", "Playing {game}"), "game", f->game, NULL), out;
+    return f->state == INVITE_FRIEND_PLAYING ? T(K("sfmp.invite.in_game", "In the game")) : T(K("sfmp.friends.playing_other", "Playing another game"));
+}
+
 static void picker_build(const SarUiBuilder *b, void *user) {
     (void)user;
-    const char *const kState[] = {T(K("sfmp.invite.in_game", "In the game")), T(K("sfmp.invite.online", "Online")),
-                                  T(K("sfmp.invite.offline", "Offline"))};
-    static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
+    static const uint32_t kTone[] = {SAR_UI_TONE_OK, SAR_UI_TONE_INFO, SAR_UI_TONE_INFO, SAR_UI_TONE_DIM};
     const char *const act[] = {T(K("sfmp.invite.invite", "Invite"))};
     static InviteFriend list[100];   // the UI thread's
     int status = INVITE_FRIENDS_NONE, playing = 0, sent = 0, failed = 0;
@@ -304,9 +310,11 @@ static void picker_build(const SarUiBuilder *b, void *user) {
         b->list_begin(b, "invite.friends", T(K("sfmp.invite.no_friends", "No friends yet: add them by gamertag in Friends (Y in the menu).")));
         for (int i = 0; i < n; i++) {
             const InviteFriend *f = &list[i];
-            char id[INVITE_NAME_MAX + 4];
+            char id[INVITE_NAME_MAX + 4], said[200];
+            const char *does = invite_state_text(b, f, said, sizeof said);
             snprintf(id, sizeof id, "f:%s", f->name);
             int state = f->state <= INVITE_FRIEND_OFFLINE ? f->state : INVITE_FRIEND_OFFLINE;
+            int elsewhere = f->state == INVITE_FRIEND_ELSEWHERE;
             int going = f->sent == INVITE_SENDING || f->sent == INVITE_POSTING;
             const char *mark = f->sent == INVITE_SENT ? T(K("sfmp.invite.invited", "Invited"))
                                : going ? T(K("sfmp.invite.inviting", "Inviting..."))
@@ -314,15 +322,15 @@ static void picker_build(const SarUiBuilder *b, void *user) {
             int pressed;
             if (SAR_UI_HAS(b, SarUiBuilder, list_item2) && b->list_item2) {
                 SarUiListItem it = {.size = sizeof it, .flags = going ? SAR_UI_BUSY : 0, .id = id, .title = f->name,
-                                    .detail = mark ? mark : kState[state], .subtitle = mark ? kState[state] : NULL,
+                                    .detail = mark ? mark : does, .subtitle = mark ? does : NULL,
                                     .icon = {.kind = SAR_UI_ICON_AVATAR, .name = f->name},
                                     .tone = f->sent == INVITE_FAILED ? SAR_UI_TONE_WARN : kTone[state],
-                                    .actions = act, .n_actions = f->sent == INVITE_SENT || going ? 0 : 1};
+                                    .actions = act, .n_actions = f->sent == INVITE_SENT || going || elsewhere ? 0 : 1};
                 pressed = b->list_item2(b, &it);
             } else {
-                pressed = b->list_item(b, id, f->name, mark ? mark : kState[state], NULL, SAR_UI_BADGE_NONE, act, 1);
+                pressed = b->list_item(b, id, f->name, mark ? mark : does, NULL, SAR_UI_BADGE_NONE, act, elsewhere ? 0 : 1);
             }
-            if (pressed) invite_send_to(f->name);
+            if (pressed && !elsewhere) invite_send_to(f->name);
         }
         b->list_end(b);
     }

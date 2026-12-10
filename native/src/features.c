@@ -201,6 +201,7 @@ void features_start(void) {
     if (g_core) {
         friends_on_changed(friends_changed);
         friends_start();   // signs in only with an account and the consent; stopped by the core's stop
+        servers_follow();  // the server may name an Identity Provider the settings do not have yet
     }
     if (g_cfg.mode == SFMP_ONLINE && g_cfg.server_auto && g_core) {
         online_core_on_change(servers_changed);

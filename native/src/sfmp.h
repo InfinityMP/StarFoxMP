@@ -156,16 +156,19 @@ int seat_status(char *base, size_t bcap, char *name, size_t ncap);   // SEAT_*, 
 int invite_start(void);
 void invite_stop(void);
 #define INVITE_NAME_MAX 16
-enum { INVITE_FRIEND_PLAYING, INVITE_FRIEND_ONLINE, INVITE_FRIEND_OFFLINE };              // the picker's order
+// the picker's order. ELSEWHERE: plays another game of the same Identity Provider, where an invitation to this one is not shown
+enum { INVITE_FRIEND_PLAYING, INVITE_FRIEND_ONLINE, INVITE_FRIEND_ELSEWHERE, INVITE_FRIEND_OFFLINE };
 enum { INVITE_NOT_SENT, INVITE_SENDING, INVITE_SENT, INVITE_FAILED, INVITE_POSTING };     // POSTING: on its way
 enum { INVITE_FRIENDS_NONE, INVITE_FRIENDS_LOADING, INVITE_FRIENDS_READY, INVITE_FRIENDS_FAILED };
 typedef struct InviteFriend {
     char name[INVITE_NAME_MAX + 1];
     uint8_t state, sent;                             // INVITE_FRIEND_*, INVITE_* of the invitation being sent
+    char game[49];                                   // the game they play, by name; "" when not told
 } InviteFriend;
 void invite_begin(const void *data, size_t len);     // the game's invitation app data: held, and the picker opens
 int invite_friends(InviteFriend *out, int cap, int *status);   // the picker's list (in the game first); its count
 int invite_send_to(const char *name);                // the held invitation goes to this friend; 0: no such friend
+const char *invite_state_text(const struct SarUiBuilder *b, const InviteFriend *f, char *out, size_t cap);   // "Playing StarFox", "Online"
 int invite_held(void);                               // 1: the game handed an invitation over and it can be sent
 void invite_friends_served(int on);                  // 1: the friends service keeps that list current (features.c)
 int invite_incoming(char *from, size_t cap);         // 1 and who sent the oldest invitation waiting for an answer

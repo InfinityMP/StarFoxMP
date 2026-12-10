@@ -78,7 +78,11 @@ void invite_begin(const void *data, size_t len) {
     atomic_store(&g_wake, 1);
 }
 
-static int rank(const char *state) { return !strcmp(state, "playing") ? INVITE_FRIEND_PLAYING : !strcmp(state, "online") ? INVITE_FRIEND_ONLINE : INVITE_FRIEND_OFFLINE; }
+// A server with its own accounts says no game (""): its friends who play are in this one.
+static int rank(const SeatApiFriend *f) {
+    if (!strcmp(f->state, "playing")) return !f->game[0] || !strcmp(f->game, "starfoxmp") ? INVITE_FRIEND_PLAYING : INVITE_FRIEND_ELSEWHERE;
+    return !strcmp(f->state, "online") ? INVITE_FRIEND_ONLINE : INVITE_FRIEND_OFFLINE;
+}
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 static int name_cmp(const char *a, const char *b) {
     for (; *a && lower((unsigned char)*a) == lower((unsigned char)*b); a++, b++) {}
@@ -96,7 +100,8 @@ void invite_friends_set(const SeatApiFriends *f) {
     while (atomic_flag_test_and_set_explicit(&one, memory_order_acquire)) {}
     int n = 0;
     for (int i = 0; i < f->nfriends && n < SEATAPI_FRIENDS_MAX; i++) {
-        InviteFriend x = {.state = (uint8_t)rank(f->friends[i].state)};
+        InviteFriend x = {.state = (uint8_t)rank(&f->friends[i])};
+        if (!strcmp(f->friends[i].state, "playing")) snprintf(x.game, sizeof x.game, "%s", f->friends[i].game_name);
         snprintf(x.name, sizeof x.name, "%s", f->friends[i].name);
         int at = n++;
         for (; at > 0 && friend_before(&x, &next[at - 1]); at--) next[at] = next[at - 1];

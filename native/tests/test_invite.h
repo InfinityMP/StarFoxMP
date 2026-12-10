@@ -163,6 +163,25 @@ static void test_invite_ui(void) {
     const char *ana = strstr(g_text, "Ana\n"), *cid = strstr(g_text, "cid\n"), *bia = strstr(g_text, "Bia\n"), *zoe = strstr(g_text, "zoe\n");
     CHECK(ana && cid && bia && zoe && ana < cid && cid < bia && bia < zoe);
     CHECK(strstr(g_text, "Cancel") != NULL && invite_post_body(json, sizeof json) == 0);
+    // an Identity Provider says the game: who plays another one is not in this one, and gets no invitation to it
+    static SeatApiFriends g;
+    g = f;
+    for (int i = 0; i < g.nfriends; i++) {
+        int ana_ = !strcmp(g.friends[i].name, "Ana"), cid_ = !strcmp(g.friends[i].name, "cid");
+        if (ana_) strcpy(g.friends[i].game, "starfoxmp"), strcpy(g.friends[i].game_name, "StarFox");
+        if (cid_) strcpy(g.friends[i].game, "mkwmp"), strcpy(g.friends[i].game_name, "MKW");
+    }
+    invite_friends_set(&g);
+    CHECK(invite_friends(list, 8, &status) == 5 && !strcmp(list[3].name, "cid") && list[3].state == INVITE_FRIEND_ELSEWHERE);
+    g_press = "f:cid";
+    picker();
+    CHECK(strstr(g_text, "1 of your 5 friends is in the game") && strstr(g_text, "Playing StarFox") && strstr(g_text, "Playing MKW"));
+    CHECK(invite_post_body(json, sizeof json) == 0);
+    for (int i = 0; i < g.nfriends; i++) g.friends[i].game_name[0] = 0;
+    invite_friends_set(&g);
+    picker();
+    CHECK(strstr(g_text, "In the game") && strstr(g_text, "Playing another game"));
+    invite_friends_set(&f);
     g_press = "f:cid";
     picker();
     g_press = "f:zoe";
