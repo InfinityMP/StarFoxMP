@@ -29,8 +29,14 @@ Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github
 Star Fox runs the online client several games share (Nintendo's NPLN services over gRPC and TLS), with ICE (libjuice) for its
 peer-to-peer traffic. The mod, loaded by SpaceAnimalsRecomp through its plugin API, sends the game's NPLN names to a
 StarFoxMP server, hands the game that server's certificate as the one it trusts, and answers the account checks.
-The server ([`rust/`](rust), on NPLN's server crates) is one program: seats, gamertags and friends over HTTP, the game's lobby (NPLN), and a
+The server ([`rust/`](rust), on NPLN's server crates) is one program: seats over HTTP, the game's lobby (NPLN), and a
 TURN relay for players the peer-to-peer traffic cannot connect directly.
+
+Accounts (gamertag, PIN, friends) are kept by an **[Identity Provider](https://github.com/InfinityMP/NobodyPlaysLonelyNow/blob/main/docs/identity-provider.md)**. The official server uses Infinity's,
+`id.anarqz.dev`, shared with [MKWMP](https://github.com/InfinityMP/mkwmp): one gamertag works in both games. The mod
+sends the PIN only there and gives the game server a short-lived signed token. A community server keeps its own
+accounts unless its host chooses a provider. The mod's server list comes from
+**[Beholder](https://github.com/InfinityMP/beholder)**, the directory at `beholder.anarqz.dev`.
 
 ## Modes
 
@@ -79,8 +85,8 @@ folder on the first start (`server host --help`; `STARFOXMP_PUBLIC_IP`, `STARFOX
 `STARFOXMP_SEAT_BIND`, `STARFOXMP_TURN_PORT` and `STARFOXMP_DATA` set the same things). It listens on TCP 7000 (the
 seat API players add in the mod's server browser), TCP 8905 and 8906 (the game), and UDP 3478 (TURN), 8907 and
 10025. On a Linux host, `docker compose up -d --build` does the same from [`compose.yaml`](compose.yaml) and
-[`.env.example`](.env.example). A server is listed nowhere unless its `[announce] beholder_url` names a directory
-([InfinityMP/beholder](https://github.com/InfinityMP/beholder) is the public one's program).
+[`.env.example`](.env.example). A server is listed nowhere unless its `[announce] beholder_url` names a directory;
+the public one is `https://beholder.anarqz.dev`.
 
 A server keeps its own gamertags, PINs and friends, unless `[identity] url` names an Identity Provider: players then
 use their account there, and the server keeps only its own bans. Infinity's, `https://id.anarqz.dev`, is open to
