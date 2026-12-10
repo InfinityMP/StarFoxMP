@@ -1805,6 +1805,7 @@ static void test_ui(void) {
         for (int i = 0; i < g_npages; i++) drawer += !strcmp(g_pages[i].id, "sfmp.friends") && g_pages[i].present == SAR_UI_PRESENT_DRAWER;
         CHECK(drawer == 1);
     }
+    CHECK(step_until(UI_STEP_PROVIDER));   // before the setup is built: that takes the only provider
     // the welcome is not asked at the start, nor shown as a notice; the setup never asks it, Connection does, once
     CHECK(g_nasked == 0 && !setting_is("discord_shown", "1") && strstr(g_notice, "Discord") == NULL);
     ui_build("setup", 1);
@@ -1821,7 +1822,6 @@ static void test_ui(void) {
         CHECK(strstr(g_opened_url, "discord.gg/CE4yubxBR4") != NULL);
     }
     // not connected: the sidebar shows the setup and what is always there; the shortcut is not shown
-    CHECK(step_until(UI_STEP_PROVIDER));
     static const char *const kShown[] = {"setup", "updates", "bug", "community", "debug"};
     static const char *const kHidden[] = {"connection", "servers", "profile", "friends"};
     for (int i = 0; i < 5; i++) {
