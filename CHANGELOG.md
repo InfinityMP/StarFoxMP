@@ -3,7 +3,7 @@
 What changed for players in each StarFoxMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-10
 
 - **An official server.** The server list is filled in: open ONLINE and the mod finds StarFoxMP's servers by itself. You can still type the address of a friend's server.
 - **One gamertag for every Infinity game.** On the official server, your gamertag, PIN and friends are kept by Infinity, the account service shared with MKWMP. If you already have a gamertag there, sign in with it and its PIN. Other servers can still keep their own accounts.
@@ -13,6 +13,8 @@ its entry here: a `## <version>` heading, then the entry, with no other `## ` he
 - **Invitations.** They now work from the main menu, after a match and after a search that failed.
 - **Clearer updates.** If an update can't be installed, the mod says why at once and how to install it by hand.
 - **Linux.** The mod now runs on older systems too, including Steam's own runtime.
+
+**Known limit:** matches between players on two different home networks haven't been tested yet. If one doesn't connect, please send a report from ONLINE > Report a bug.
 
 **Runtime:** use [SpaceAnimalsRecomp 1.2.1 or newer](https://github.com/anarqz/SpaceAnimalsRecomp/releases/latest).
 
