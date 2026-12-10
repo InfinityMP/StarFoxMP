@@ -10,7 +10,7 @@ Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github
 > **Early development.** Two games can meet in an online match on a local development server
 > (`tools/dev/loopback.ps1`), and the mod's ONLINE tab in SpaceAnimalsRecomp's menu walks you through getting
 > connected and has the server browser, your profile, friends, debug mode, bug report, updates and the community
-> invitation. There is no public server yet; releases are on the
+> invitation. The official server is in the mod's server list; releases are on the
 > [Releases](https://github.com/InfinityMP/StarFoxMP/releases) page.
 
 > [!IMPORTANT]

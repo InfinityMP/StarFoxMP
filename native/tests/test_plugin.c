@@ -2737,7 +2737,13 @@ static void test_prof(void) {
     CHECK(n < sizeof small && strlen(small) == n);
 }
 
-int main(int argc, char **argv) {    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
+int main(int argc, char **argv) {
+#ifdef _WIN32
+    _putenv("SFMP_DIRECTORY=none");   // the release's directory is never asked by a test
+#else
+    setenv("SFMP_DIRECTORY", "none", 1);
+#endif
+    snprintf(g_mod_dir, sizeof g_mod_dir, "%s", argc > 1 ? argv[1] : ".");
     g_hooks_path = argc > 2 ? argv[2] : NULL;
     static char seat_url[64];   // the fake seat server (argv[3]: the file with its port); none: that part is skipped
     char port[16] = "";
