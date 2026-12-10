@@ -60,7 +60,7 @@ static void host_invalidate(void *ctx) { (void)ctx; ui_invalidate(); }
 // are listed by the directory every Infinity game shares, each under its own id; `beholder` names another one.
 static const OnlineProvider kProviders[] = {
     // about: the page shows the catalogs' text of sfmp.provider.<id> (ui_online.c)
-    {"starfoxmp", "StarFoxMP", K_EN("sfmp.provider.starfoxmp", "Community servers: you play with a gamertag and its PIN."),
+    {"starfoxmp", "Infinity", K_EN("sfmp.provider.starfoxmp", "Community servers: you play with a gamertag and its PIN."),
      "https://beholder.anarqz.dev"},
 };
 // What providers_set keeps: kProviders, with SFMP_DIRECTORY as each one's directory when the environment names one

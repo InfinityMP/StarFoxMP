@@ -1839,7 +1839,7 @@ static void test_ui(void) {
     CHECK(g_built.toggles == 0 && strstr(g_text, "Back") == NULL);
     for (int i = 0; i < 100 && !setting_is("provider", "starfoxmp"); i++) usleep(50000);
     CHECK(setting_is("provider", "starfoxmp"));
-    CHECK(ui_until("setup", "StarFoxMP lists no servers yet") && strstr(g_text, "Type an address") != NULL);
+    CHECK(ui_until("setup", "Infinity lists no servers yet") && strstr(g_text, "Type an address") != NULL);
     CHECK(g_built.toggles == 0 && strstr(g_text, "Choose your provider") == NULL);   // no Back to the provider step
     ui_build("setup", 1);                                // shown anew: the first step that is not settled
     CHECK(strstr(g_text, "Step 2 of 4") != NULL);
@@ -1950,7 +1950,7 @@ static void test_ui(void) {
           strstr(g_text, "Choose your provider") != NULL);
     g_press = "setup.provider.0";
     ui_build("setup", 0);
-    CHECK(ui_until("setup", "SEM LISTA: StarFoxMP"));
+    CHECK(ui_until("setup", "SEM LISTA: Infinity"));
     for (int i = 0; i < 100 && !setting_is("provider", "starfoxmp"); i++) usleep(50000);
     static const char kHttp[] = "The release list could not be read (HTTP %d). Try again later.", kFailed[] = "The update could not be installed.";
     CHECK(!strcmp(npln_tr("update.feed_http", kHttp), "Lista: HTTP %d.") && npln_tr("update.install_failed", kFailed) == kFailed);

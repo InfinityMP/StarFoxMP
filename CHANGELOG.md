@@ -6,7 +6,7 @@ its entry here: a `## <version>` heading, then the entry, with no other `## ` he
 ## 0.3.0 - 2026-12-10
 
 - **An official server.** The server list is filled in: open ONLINE and the mod finds StarFoxMP's servers by itself. You can still type the address of a friend's server.
-- **One gamertag for every Infinity game.** On the official server, your gamertag, PIN and friends are kept by Infinity, the account service shared with MKWMP. If you already have a gamertag there, sign in with it and its PIN. Other servers can still keep their own accounts.
+- **One gamertag for every Infinity game.** On the official server, your gamertag, PIN and friends are kept by Infinity, the account service shared with MKWMP. If you already have a gamertag there, sign in with it and its PIN. Other servers can still keep their own accounts. The provider in the ONLINE tab is now called Infinity.
 - **See what your friends play.** A friend in StarFox shows as "Playing StarFox", and one in another Infinity game shows that game. Friends in another game aren't offered an invitation to this one.
 - **ONLINE BATTLE takes you through the setup.** Without a gamertag, it opens the setup first and goes on by itself when you finish. An account made there works right away, without restarting the game.
 - **Searching with friends.** A party now searches together and stays together. New and experienced players meet in the same search, each team gets at least one player, and a search can last up to an hour.
