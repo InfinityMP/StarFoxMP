@@ -336,7 +336,7 @@ def test(zig):
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as side:
         # the account's pages talk to a fake seat server on 127.0.0.1 (the mod core's tests/fake_seat.py)
         portfile = pathlib.Path(side) / "port-seat"
-        seat = subprocess.Popen([sys.executable, "-I", str(modcore.TESTS / "fake_seat.py"), str(portfile)])
+        seat = subprocess.Popen([sys.executable, "-I", str(HERE / "tests" / "seat_with_ca.py"), str(modcore.TESTS / "fake_seat.py"), str(portfile)])
         try:
             modcore.wait_portfile(portfile, seat, "fake_seat.py")
             env = dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")

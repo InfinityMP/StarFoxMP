@@ -11,6 +11,7 @@ its entry here: a `## <version>` heading, then the entry, with no other `## ` he
 - **ONLINE BATTLE takes you through the setup.** Without a gamertag, it opens the setup first and goes on by itself when you finish. An account made there works right away, without restarting the game.
 - **Searching with friends.** A party now searches together and stays together. New and experienced players meet in the same search, each team gets at least one player, and a search can last up to an hour.
 - **Invitations.** They now work from the main menu, after a match and after a search that failed.
+- **Works on a fresh install.** The mod now gets the server's certificate from the server itself. Before, a copy without that file stayed offline.
 - **Clearer updates.** If an update can't be installed, the mod says why at once and how to install it by hand.
 - **Linux.** The mod now runs on older systems too, including Steam's own runtime.
 

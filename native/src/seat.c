@@ -136,12 +136,26 @@ static void use_lobby(const char *lobby) {
     if (host[0] && online_set_lobby(host, (uint16_t)port)) sfmp_log("seat: the lobby is %s:%u", host, port);
 }
 
-static void seated(const SeatApiView *v) {
-    if (atomic_load(&g_ready)) return;
+// The certificate the game must trust at this server's lobby, from the server's status. 0: no answer, asked again.
+static int take_lobby_ca(void) {
+    SeatApiStatus st;
+    memset(&st, 0, sizeof st);
+    SeatApiResult r = seatapi_status(g_base, &st);
+    if (r.status == 200 && !online_set_ca(st.lobby_ca)) sfmp_log("seat: %s gives no lobby CA", g_base);
+    free(st.lobby_ca);
+    if (r.status != 200) sfmp_log("seat: the server's status was not read (%d %s): asked again", r.status, r.code);
+    return r.status == 200;
+}
+
+// 1 once the game can sign in with the seat
+static int seated(const SeatApiView *v) {
+    if (atomic_load(&g_ready)) return 1;
+    if (!take_lobby_ca()) return 0;
     snprintf(g_cfg.ticket, sizeof g_cfg.ticket, "%s", v->ticket);
     if (v->ticket_lobby[0]) use_lobby(v->ticket_lobby);
     atomic_store(&g_ready, 1);
     sfmp_log("seat: seated as %s (ticket %u bytes)", g_name, (unsigned)strlen(v->ticket));
+    return 1;
 }
 
 static void seat_thread(void *arg) {
@@ -191,8 +205,9 @@ static void seat_thread(void *arg) {
         if (joining) identity_at = plat_ms() + 300000;   // the join brought a fresh token
         if (v.session_id[0]) snprintf(g_session_id, sizeof g_session_id, "%s", v.session_id);
         if (v.session_key[0]) snprintf(g_session_key, sizeof g_session_key, "%s", v.session_key);
-        if (!strcmp(v.state, "seated") && v.ticket[0]) seated(&v);
-        else if (!atomic_load(&g_ready)) sfmp_log("seat: queued (%d of %d seats)", v.position, v.seats_total);
+        if (!strcmp(v.state, "seated") && v.ticket[0]) {
+            if (!seated(&v)) { sleep_unless_stopped(2000); continue; }
+        } else if (!atomic_load(&g_ready)) sfmp_log("seat: queued (%d of %d seats)", v.position, v.seats_total);
         sleep_unless_stopped(v.next_poll_ms > 0 ? (uint32_t)v.next_poll_ms : 10000);
     }
     if (g_session_id[0]) seatapi_leave(g_base, g_session_id, g_session_key);

@@ -20,30 +20,24 @@
 #include <string.h>
 
 // ---- the lobby's CA ------------------------------------------------------------------------------------------------
+// The server's own, from its status (seat.c, before the seat counts as taken: the game reads it after that). Until then, or
+// when the server has none, the file's (SFMP_CA; a development server's).
+static PlatLock g_ca_lock = PLAT_LOCK_INIT;
 static unsigned char *g_ca;
 static size_t g_ca_len;
 
-// PEM -> DER (the first certificate), or the file as it is when it is already DER.
-static int load_ca(const char *path) {
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    static unsigned char buf[16384];
-    size_t n = fread(buf, 1, sizeof buf, f);
-    fclose(f);
-    const char *begin = n ? strstr((const char *)buf, "-----BEGIN CERTIFICATE-----") : NULL;
-    if (n < sizeof buf) buf[n] = 0;
-    if (!begin) {   // DER
-        g_ca = malloc(n);
-        if (!g_ca) return 0;
-        memcpy(g_ca, buf, n);
-        g_ca_len = n;
-        return n > 0;
-    }
-    begin += 27;
-    const char *end = strstr(begin, "-----END CERTIFICATE-----");
-    if (!end) return 0;
-    g_ca = malloc((size_t)(end - begin));
-    if (!g_ca) return 0;
+static void use_ca(unsigned char *der, size_t len) {
+    plat_lock(&g_ca_lock);
+    free(g_ca);
+    g_ca = der, g_ca_len = len;
+    plat_unlock(&g_ca_lock);
+}
+// PEM (the first certificate) -> DER, malloc'd; NULL when there is none.
+static unsigned char *pem_der(const char *pem, size_t *len) {
+    const char *begin = strstr(pem, "-----BEGIN CERTIFICATE-----");
+    const char *end = begin ? strstr(begin += 27, "-----END CERTIFICATE-----") : NULL;
+    unsigned char *der = end && end > begin ? malloc((size_t)(end - begin)) : NULL;
+    if (!der) return NULL;
     uint32_t acc = 0;
     int bits = 0;
     size_t out = 0;
@@ -57,10 +51,36 @@ static int load_ca(const char *path) {
         else continue;   // '=', newlines
         acc = acc << 6 | (uint32_t)v;
         bits += 6;
-        if (bits >= 8) { bits -= 8; g_ca[out++] = (unsigned char)(acc >> bits); }
+        if (bits >= 8) { bits -= 8; der[out++] = (unsigned char)(acc >> bits); }
     }
-    g_ca_len = out;
-    return out > 0;
+    if (!out) { free(der); return NULL; }
+    *len = out;
+    return der;
+}
+int online_set_ca(const char *pem) {
+    size_t len = 0;
+    unsigned char *der = pem ? pem_der(pem, &len) : NULL;
+    if (!der) return 0;
+    use_ca(der, len);
+    sfmp_log("online: the server's lobby CA is the one trusted (%u bytes)", (unsigned)len);
+    return 1;
+}
+
+// PEM -> DER (the first certificate), or the file as it is when it is already DER.
+static int load_ca(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    static unsigned char buf[16385];
+    size_t n = fread(buf, 1, sizeof buf - 1, f);
+    fclose(f);
+    buf[n] = 0;
+    size_t len = n;
+    unsigned char *der;
+    if (strstr((const char *)buf, "-----BEGIN CERTIFICATE-----")) der = pem_der((const char *)buf, &len);
+    else if ((der = malloc(n ? n : 1)) != NULL) memcpy(der, buf, n);   // DER
+    if (!der || !len) { free(der); return 0; }
+    use_ca(der, len);
+    return 1;
 }
 
 // ---- the account -------------------------------------------------------------------------------------------------
@@ -405,19 +425,28 @@ _Static_assert(sizeof(CertInfo) == 24, "console BuiltInCertificateInfo ABI");
 static void ov_ssl_init(SarCpu *c) { ret_x(c, 0); }
 static void ov_ssl_cert_bufsize(SarCpu *c) {
     uint32_t *out = arg_p(c, 0);
+    plat_lock(&g_ca_lock);
     if (out) *out = (uint32_t)(sizeof(CertInfo) + g_ca_len);
+    plat_unlock(&g_ca_lock);
     ret_x(c, 0);
 }
 static void ov_ssl_certificates(SarCpu *c) {
     uint64_t *out = arg_p(c, 0);
     CertInfo *info = arg_p(c, 1);
     const uint32_t *ids = arg_p(c, 3);
-    if (!g_ca || !out || !info || arg_x(c, 2) < sizeof *info + g_ca_len) { ret_x(c, (uint64_t)-1); return; }
+    plat_lock(&g_ca_lock);
+    if (!g_ca || !out || !info || arg_x(c, 2) < sizeof *info + g_ca_len) {
+        if (!g_ca) sfmp_log("online: the game asks for the lobby's CA and there is none: it will trust no lobby");
+        plat_unlock(&g_ca_lock);
+        ret_x(c, (uint64_t)-1);
+        return;
+    }
     memset(info, 0, sizeof *info);
     info->id = ids ? ids[0] : 0;
     info->size = (uint32_t)g_ca_len;
     info->data = (uint64_t)(uintptr_t)(info + 1);
     memcpy(info + 1, g_ca, g_ca_len);
+    plat_unlock(&g_ca_lock);
     *out = (uint64_t)(uintptr_t)info;
     ret_x(c, 0);
 }
@@ -1082,10 +1111,8 @@ static void hitch_frame(SarCpu *c, uint64_t frame, void *user) {
     last_lines = sfmp_log_lines();
 }
 int online_install(void) {
-    if (!load_ca(g_cfg.ca_file)) {
-        sfmp_log("online: no lobby CA at %s: staying offline (the game would trust nothing)", g_cfg.ca_file);
-        return -1;
-    }
+    use_ca(NULL, 0);
+    if (!load_ca(g_cfg.ca_file)) sfmp_log("online: no lobby CA of our own: the server's is asked for with the seat");
     snprintf(g_port_str, sizeof g_port_str, "%u", (unsigned)g_cfg.port);
     atomic_store(&g_lobby_fixed, 0);
     int n = 0;

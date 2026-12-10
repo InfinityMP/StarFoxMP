@@ -38,7 +38,7 @@ typedef struct SfmpConfig {
     int slot;               // 1 or 2: which local test player this instance is (setting "slot", SFMP_PLAYER, else the
                             // runtime's RECOMP_INSTANCE); picks the dev token so one lobby tells two instances apart
     char ticket[1024];      // the lobby ticket the game presents as its account token (seat API); empty: a dev token
-    char ca_file[512];      // the lobby's CA (PEM or DER); default <mod_dir>/lobby-ca.pem
+    char ca_file[512];      // the lobby's CA (PEM or DER); default <mod_dir>/lobby-ca.pem; the server's own replaces it
 } SfmpConfig;
 
 extern const SarPluginApi *g_api;
@@ -109,6 +109,7 @@ int sdkcrypto_install(void);
 int fiber_install(void);
 // Point the NPLN names at another lobby (port 0: keep it). 1 done; 0 once the game has looked a name up (too late).
 int online_set_lobby(const char *host, uint16_t port);
+int online_set_ca(const char *pem);   // the server's lobby CA (its status's lobbyCa), the one certificate trusted; 0: no certificate in it
 // features.c: debug mode, server browser, updates, bug report, Discord (settings-driven until the ui extension)
 int features_debug_mode(void);
 void features_start(void);

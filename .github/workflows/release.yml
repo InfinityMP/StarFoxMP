@@ -109,6 +109,8 @@ jobs:
       - name: The files are the ones the list names
         working-directory: dist
         run: |
+          find . -mindepth 2 -type f -exec mv -t . {} +   # the artifact keeps the tag's folder
+          find . -mindepth 1 -type d -delete
           ls -l
           v="$(tr -d '\r\n' < ../VERSION)"
           [ "$(head -n 1 SHA256SUMS)" = "# starfoxmp $v" ] || { echo "SHA256SUMS is not $v's"; exit 1; }

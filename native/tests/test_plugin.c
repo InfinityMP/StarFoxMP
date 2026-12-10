@@ -317,6 +317,8 @@ static void test_trace_net(void) {
 // A self-signed DER stand-in: the plugin does not parse it, only carries it.
 static const unsigned char kDer[] = {0x30, 0x82, 0x01, 0x0a, 0xde, 0xad, 0xbe, 0xef, 0x01, 0x02, 0x03};
 
+static const unsigned char kServerDer[] = {0x30, 0x82, 0x01, 0x0b, 0xca, 0xfe, 1, 2, 3, 4, 5, 6};   // the fake seat server's (seat_with_ca.py)
+
 static void write_pem(const char *path) {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     FILE *f = fopen(path, "wb");
@@ -960,10 +962,17 @@ static void test_online_without_ca(void) {
     mode_env("online");
     set("ca", "Z:/nowhere/none.pem");
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
-    CHECK(find("_ZN2nn4chat14GetChattingUidEv") == NULL && !chat_claims("_ZN2nn4chat10InitializeEv"));   // GameChat is answered in online mode only
-    CHECK(find("_ZN2nn6socket5CloseEi") == NULL);        // stays offline: the sockets are not the mod's
-    CHECK(find("nnsocketGetAddrInfo") != NULL);          // but traced
-    CHECK(strstr(g_notice, "not set up") != NULL);
+    CHECK(g_cfg.mode == SFMP_ONLINE && find("_ZN2nn6socket5CloseEi") != NULL);   // a fresh install: online, the CA comes with the seat
+    CHECK(strstr(g_notice, "not set up") == NULL);
+    // no server gave one: the game is told there is none, and trusts nothing
+    SarGuestFn certs = find("_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj");
+    uint8_t buf[64];
+    uint64_t out = 0;
+    SarCpu c = {0};
+    c.x[0] = (uint64_t)(uintptr_t)&out, c.x[1] = (uint64_t)(uintptr_t)buf, c.x[2] = sizeof buf;
+    if (certs) certs(&c);
+    CHECK(certs && c.x[0] == (uint64_t)-1 && out == 0);
+    CHECK(online_set_ca("no certificate") == 0 && online_set_ca(NULL) == 0);
 }
 
 static void test_other_game_version(void) {
@@ -2631,6 +2640,9 @@ static void test_ui_online(const char *seat_url) {
     set("seat", seat_url);
     set("pin_name", "Rafa");
     set("pin", "222222");
+    char no_ca[600];   // a fresh install: no certificate file, the server's own is the one the game gets
+    snprintf(no_ca, sizeof no_ca, "%s/lobby-ca.pem", g_mod_dir);
+    remove(no_ca);
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_cfg.mode == SFMP_ONLINE);
     if (g_cfg.mode == SFMP_ONLINE) {
         CHECK(step_until(UI_STEP_PRIVACY));              // the policy is not accepted yet: the setup's last step
@@ -2650,6 +2662,13 @@ static void test_ui_online(const char *seat_url) {
         CHECK(ui_until("profile", "This game is signed in with it."));
         // the game signs in: from here the run keeps its account, and the page says so
         CHECK(seat_ticket_wait(5000) == 1 && g_cfg.ticket[0] != 0);
+        SarGuestFn certs = find("_ZN2nn3ssl14BuiltInManager22GetBuiltInCertificatesEPPNS0_26BuiltInCertificateInfoBaseEPhjPNS0_15CaCertificateIdEj");
+        uint8_t der[128];
+        uint64_t at = 0;
+        SarCpu cc = {0};
+        cc.x[0] = (uint64_t)(uintptr_t)&at, cc.x[1] = (uint64_t)(uintptr_t)der, cc.x[2] = sizeof der;
+        if (certs) certs(&cc);
+        CHECK(certs && cc.x[0] == 0 && *(uint32_t *)(der + 8) == sizeof kServerDer && !memcmp(der + 24, kServerDer, sizeof kServerDer));
         g_press = "profile.change";
         ui_build("profile", 0);
         g_type_id = "profile.name"; g_type_text = "Rafa";
