@@ -14,10 +14,10 @@ Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github
 > [Releases](https://github.com/InfinityMP/StarFoxMP/releases) page.
 
 > [!IMPORTANT]
-> **Use SpaceAnimalsRecomp 1.2.1 or newer from [its releases](https://github.com/anarqz/SpaceAnimalsRecomp/releases/latest).**
+> **Use [the latest SpaceAnimalsRecomp from our fork](https://github.com/InfinityMP/SpaceAnimalsRecomp/releases/latest).**
 > That build carries the plugin and menu features StarFoxMP needs (hold to accept, the friends shortcut, two-column
-> pages) until they are part of the official SpaceAnimalsRecomp. Coming from the official 1.2.0, install it once by
-> hand: a 1.2.0 launcher only looks for updates in the official repository.
+> pages) until they are part of the official SpaceAnimalsRecomp. Coming from the official one, or from an older
+> version of our fork, install it once by hand: those launchers won't offer it.
 
 > [!NOTE]
 > StarFoxMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it

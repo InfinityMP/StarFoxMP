@@ -17,7 +17,7 @@ its entry here: a `## <version>` heading, then the entry, with no other `## ` he
 
 **Known limit:** matches between players on two different home networks haven't been tested yet. If one doesn't connect, please send a report from ONLINE > Report a bug.
 
-**Runtime:** use [SpaceAnimalsRecomp 1.2.1 or newer](https://github.com/anarqz/SpaceAnimalsRecomp/releases/latest).
+**Runtime:** use [the latest SpaceAnimalsRecomp](https://github.com/InfinityMP/SpaceAnimalsRecomp/releases/latest). If you have an older version, install this one by hand once: older launchers won't offer it.
 
 ## 0.2.0 - 2026-12-08
 
