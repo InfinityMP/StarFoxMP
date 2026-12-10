@@ -5,15 +5,15 @@
 # Overrides of nn:: SDK names that main calls need no line here: main reaches the SDK through the PLT, which the
 # dispatch always sees. A line is needed when the caller is in the same module as the function.
 
-# The game's vlog writer (FUN_710f7bf280, game 2.0.0): its "note:" lines below level 3 never reach the lm log; debug
+# The game's vlog writer (0x710f7bf280, game 2.0.0): its "note:" lines below level 3 never reach the lm log; debug
 # mode writes the online channels to the mod's log (online.c ov_game_log).
 main 0xb7bf280
 
-# The game's cvar read (FUN_710f6ac800, game 2.0.0): the mod answers net.use_netgameflow true, without which the game
+# The game's cvar read (0x710f6ac800, game 2.0.0): the mod answers net.use_netgameflow true, without which the game
 # never builds the netgameflow object that creates the online party lobby (online.c ov_cvar_get).
 main 0xb6ac800
 
-# A script's text as the game's functions read it (FUN_710f992d10, game 2.0.0): the label "About Friends" of (Y) on INVITE FRIENDS, which opens
+# A script's text as the game's functions read it (0x710f992d10, game 2.0.0): the label "About Friends" of (Y) on INVITE FRIENDS, which opens
 # the mod's Friends page, reads "Friends" (online.c ov_script_text).
 main 0xb992d10
 
@@ -54,6 +54,6 @@ sdk 0x17c90
 # runtime's own hooks file lists it too.
 sdk _ZN2nn2os13SwitchToFiberEPNS0_9FiberTypeE
 
-# The game flow's action (FUN_710f839e50, game 2.0.0; the script's net.game_flow_act: START PRIVATE GAME, START
+# The game flow's action (0x710f839e50, game 2.0.0; the script's net.game_flow_act: START PRIVATE GAME, START
 # MATCHMAKING): listed for the debug log of each action (ov_flow_act, so far only in the combo5-lobby build's online.c).
 main 0xb839e50

@@ -397,7 +397,7 @@ static void ov_nsd_env_id(SarCpu *c) {
 // The player's name in the game (the lobby's player cards): the gamertag; else `name` (the dev loop's); else the
 // runtime's profile name ("Player" in the menu's language).
 //
-// The game asks once, when it opens its user at startup (FUN_710fa51540, game 2.0.0), and keeps the answer in that
+// The game asks once, when it opens its user at startup (0x710fa51540, game 2.0.0), and keeps the answer in that
 // user's object: +0x18 open, +0x20 the Uid's hash, +0x2c the name (33 bytes). An account made in the menus comes after
 // that, so nick_frame writes the gamertag there when it changes.
 #define NICK_CALLER 0x710fa516fcull
@@ -710,7 +710,7 @@ static void state_frame_run(uint64_t frame) {
 
 // ---- the party (game 2.0.0 offsets) --------------------------------------------------------------------------------
 // The party roster, the menu's player count (START PRIVATE GAME needs 2) and the scripts' get_party_role all read
-// net.get_lobby_members (FUN_710f56fb40, the platform's table): the player, then each entry of the party table
+// net.get_lobby_members (0x710f56fb40, the platform's table): the player, then each entry of the party table
 // (platform+0x198d0, 0x60 bytes each, count at +0x198c8) that is in the lobby (+0x00, its session GUID) AND has an
 // account id (+0x30). The game only learns that id after the peer-to-peer link to the member is up
 // (_resolve_nsa_id_start_task, queued by _nat_traversal_completed), which takes the party's matchmaking lobby (slot
@@ -732,7 +732,7 @@ static void guest_str(uint64_t a, char *out, size_t cap) {
     for (; i + 1 < cap; i++) { uint8_t ch = rd8(a + i); if (!ch) break; out[i] = ch >= 0x20 && ch < 0x7f ? (char)ch : '?'; }
     out[i] = '\0';
 }
-// The platform's lobby creation (FUN_710f576620, game 2.0.0: platform, slot, capacity, type, config, 0), called through
+// The platform's lobby creation (0x710f576620, game 2.0.0: platform, slot, capacity, type, config, 0), called through
 // its table only (+0x2a8), so it needs no build-time hook. The netgameflow makes the party lobby (slot 0) with the
 // config "play". After a match or a search that failed the player has none, and an invited player's arrival then
 // raises net_player_joining_no_lobby, whose script makes slot 0 and slot 1 both with "mm_config_eight_player_party".
@@ -756,13 +756,13 @@ static void ov_create_lobby(SarCpu *c) {
     ret_x(c, g_api->call_original(c));
 }
 // (Y) on INVITE FRIENDS, "About Friends": the platform object's entry that opens the console's help page on friends
-// (FUN_710f5761b0, reached through its table only), which no PC has. The mod's Friends opens in its place.
+// (0x710f5761b0, reached through its table only), which no PC has. The mod's Friends opens in its place.
 #define FRIEND_HELP_ADDR 0x710f5761b0ull
 static void ov_friend_help(SarCpu *c) {
     sfmp_log("online: (Y) on INVITE FRIENDS: the Friends page %s", ui_open(UI_FRIENDS_PAGE) ? "opens" : "cannot open");
     ret_x(c, 0);
 }
-// Its label follows: a script's text as the game's functions read it (FUN_710f992d10: the value, the script's context).
+// Its label follows: a script's text as the game's functions read it (0x710f992d10: the value, the script's context).
 // A value of type 0x11 is a text (vlocs_string_t), itself or behind a reference; the text holds the English it was
 // written in, at +0x1c, or behind +0x20 when long (the byte +0x1b says which), so the label is known in any language.
 // Main calls it directly: a build-time hook (hooks.txt).
@@ -785,7 +785,7 @@ static void ov_script_text(SarCpu *c) {
     }
     ret_x(c, r);
 }
-// From that object the game makes a record of the local player (FUN_710f567a40, 0x198 bytes: +0xe8 the name, +0x128 the
+// From that object the game makes a record of the local player (0x710f567a40, 0x198 bytes: +0xe8 the name, +0x128 the
 // Uid's hash, +0x130 the name again) when the player is picked at the title, and the simulation keeps its own copy in
 // each of its 3 frames. The lobby's player card shows the simulation's.
 #define PLAYER_RECORD_PTR 0x711309f8b8ull
@@ -920,7 +920,7 @@ static void ov_get_members(SarCpu *c) {
     }
     ret_x(c, r);
 }
-// The game's cvar read (game 2.0.0: FUN_710f6ac800(store, name, hash, type, 0, out*), a build-time hook): the party
+// The game's cvar read (game 2.0.0: 0x710f6ac800(store, name, hash, type, 0, out*), a build-time hook): the party
 // lobby is made by the "work-in-progress vnetgameflow", which the game builds only when the bool cvar
 // net.use_netgameflow is true at its online init. It defaults to false; Nintendo's servers presumably turn it on
 // through the sign-in's "cvars" app config, which comes too late for that init. The mod answers it true.
@@ -944,7 +944,7 @@ static void ov_cvar_get(SarCpu *c) {
     ret_x(c, r);
 }
 
-// The netgameflow's "is the match over" callback (FUN_710f544500, game 2.0.0: an entity of results_menu.vscript is
+// The netgameflow's "is the match over" callback (0x710f544500, game 2.0.0: an entity of results_menu.vscript is
 // alive; the flow object's +0x30, called through that pointer only, so it needs no build-time hook). The flow keeps
 // the matchmaking lobby (slot 1) only while the party lobby's data "matchmaking" is set or this callback answers
 // true; otherwise it logs "Leaving the matchmaking lobby, because matchmaking is not active." and leaves, the frame
