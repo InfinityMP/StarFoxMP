@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: เลือก gamertag (ออนไลน์ ในเมนู, F1: ตัวอักษร ตัวเลข _ หรือ - รวม 3-16 ตัว)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: คำขอเป็นเพื่อนถึง {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: ส่งคำขอเป็นเพื่อนถึง {name} แล้ว (หรือตอบรับคำขอของอีกฝ่ายแล้ว)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: ระบบเพื่อนต้องยอมรับนโยบายความเป็นส่วนตัวของเซิร์ฟเวอร์ก่อน (consent18 = 1 ในการตั้งค่าของม็อด)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: PIN ในการตั้งค่าของม็อดไม่ใช่ตัวเลข 6 หลัก",
  "sfmp.seat.refused": "SpaceAnimalsMP: เซิร์ฟเวอร์ปฏิเสธ {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: ลงทะเบียน gamertag {name} ไม่ได้ ({detail})",

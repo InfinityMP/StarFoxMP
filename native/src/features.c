@@ -95,6 +95,7 @@ static void account_changed(void) {
     OnlineSnapshot s;
     online_core_snapshot(&s);
     if (atomic_exchange(&seen, s.acct.seq) == s.acct.seq || account_failed(s.acct.result)) return;
+    if (s.acct.op == ACCOUNT_OP_CONSENT && s.consent) seat_consent_given();
     if (s.acct.op == ACCOUNT_OP_CHECK || s.acct.op == ACCOUNT_OP_CONSENT || s.acct.op == ACCOUNT_OP_NONE) return;
     online_core_post(job_seat_apply, NULL);
 }
@@ -205,6 +206,7 @@ void features_start(void) {
         friends_on_changed(friends_changed);
         friends_start();   // signs in only with an account and the consent; stopped by the core's stop
         servers_follow();  // the server may name an Identity Provider the settings do not have yet
+        account_consent_sync(0);   // after it: a privacy policy changed since the player accepted it is asked about again
     }
     if (g_cfg.mode == SFMP_ONLINE && g_cfg.server_auto && g_core) {
         online_core_on_change(servers_changed);

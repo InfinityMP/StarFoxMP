@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: bir gamertag seç (menüde ÇEVRİMİÇİ, F1: 3-16 harf, rakam, _ veya -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: {name} adlı oyuncuya arkadaşlık isteği: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: {name} adlı oyuncuya arkadaşlık isteği gönderildi (ya da onunki kabul edildi)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: arkadaşlar için sunucunun gizlilik politikası kabul edilmeli (mod ayarlarında consent18 = 1)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: mod ayarlarındaki PIN 6 rakam değil",
  "sfmp.seat.refused": "SpaceAnimalsMP: sunucu {name} adlı oyuncuyu reddetti ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: {name} adlı gamertag kaydedilemedi ({detail})",

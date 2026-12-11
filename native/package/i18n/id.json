@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: pilih gamertag (ONLINE di menu, F1: 3-16 huruf, angka, _ atau -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: permintaan pertemanan ke {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: permintaan pertemanan ke {name} terkirim (atau permintaannya diterima)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: fitur teman butuh persetujuan kebijakan privasi server (consent18 = 1 di pengaturan mod)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: PIN di pengaturan mod bukan 6 angka",
  "sfmp.seat.refused": "SpaceAnimalsMP: server menolak {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: gamertag {name} tidak dapat didaftarkan ({detail})",

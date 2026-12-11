@@ -1123,7 +1123,8 @@ void ui_connection_build(const SarUiBuilder *b, void *user) {
         b->card(b, "conn.card", title, line, NULL, SAR_UI_TONE_INFO);
     } else if (seat == SEAT_REFUSED && here) {
         b->card(b, "conn.card", title,
-                T(K("sfmp.conn.refused", "Not connected: the server did not take the gamertag or its PIN. Check the sign-in under Profile.")),
+                !s.consent ? T(K("sfmp.profile.e_privacy_required", "This server asks you to accept its privacy policy first."))
+                           : T(K("sfmp.conn.refused", "Not connected: the server did not take the gamertag or its PIN. Check the sign-in under Profile.")),
                 NULL, SAR_UI_TONE_ERROR);
     } else if (g_cfg.mode != SFMP_ONLINE) {
         b->card(b, "conn.card", title, T(K("sfmp.conn.next_start", "Not connected yet: the game goes online at its next start.")), NULL,

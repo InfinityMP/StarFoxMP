@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: tria un gamertag (EN LÍNIA al menú, F1: 3-16 lletres, dígits, _ o -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: sol·licitud d'amistat a {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: sol·licitud d'amistat enviada a {name} (o s'ha acceptat la seva)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: per tenir amics cal acceptar la política de privadesa del servidor (consent18 = 1 a la configuració del mod)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: el PIN de la configuració del mod no té 6 dígits",
  "sfmp.seat.refused": "SpaceAnimalsMP: el servidor ha rebutjat {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: no s'ha pogut registrar el gamertag {name} ({detail})",

@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: 게이머태그를 정하세요(메뉴(F1)의 온라인 탭, 문자, 숫자, _ 또는 - 3~16자)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: {name} 님에게 보낸 친구 요청: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: {name} 님에게 친구 요청을 보냈습니다(또는 상대의 요청을 수락했습니다)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: 친구 기능을 쓰려면 서버의 개인정보 처리방침에 동의해야 합니다(모드 설정의 consent18 = 1)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: 모드 설정의 PIN이 숫자 6자리가 아닙니다",
  "sfmp.seat.refused": "SpaceAnimalsMP: 서버가 {name}의 접속을 거부했습니다({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: 게이머태그 {name}의 등록에 실패했습니다({detail})",

@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: aukeratu gamertag bat (menuan, LINEAN, F1: 3-16 letra, digitu, _ edo -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: {name} jokalariarentzako lagun-eskaera: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: lagun-eskaera bidali zaio {name} jokalariari (edo berea onartu da)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: lagunak izateko zerbitzariaren pribatutasun-politika onartu behar da (consent18 = 1 mod-aren ezarpenetan)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: mod-aren ezarpenetako PINak ez ditu 6 digitu",
  "sfmp.seat.refused": "SpaceAnimalsMP: zerbitzariak ez du {name} onartu ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: ezin izan da {name} gamertaga erregistratu ({detail})",

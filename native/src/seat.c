@@ -7,7 +7,9 @@
 //   seat       / SFMP_SEAT        the seat server ("http://host:7000"); none: no account, dev tokens as before
 //   pin_name   / SFMP_PIN_NAME    the gamertag
 //   pin        / SFMP_PIN         its PIN; empty with a gamertag: the gamertag is registered and its PIN kept here
-//   consent18  / SFMP_CONSENT18   "1": the player accepted the server's privacy policy (friends need it)
+//   consent18  / SFMP_CONSENT18   "1": the player accepted the server's privacy policy (friends need it). The server's
+//                                 word counts: only the pages accept a policy for the player (or the environment's "1",
+//                                 for the dev loop), and a new policy is asked about again
 //   friend_add / SFMP_FRIEND_ADD  gamertags to befriend, comma-separated: asks them, or accepts their request;
 //                                 cleared once sent
 // The mod's pages (ui_online.c: Servers and Profile) write the first four through the mod core's account
@@ -23,6 +25,7 @@
 #include "sfmp.h"
 #include "seatapi.h"
 #include "plat.h"
+#include "online/account.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -42,7 +45,8 @@ static atomic_int g_active;     // the seat's thread was started and not stopped
 static atomic_int g_taken;      // the game asked for its token (seat_ticket_wait): the account is this run's
 static atomic_int g_invites;    // invite.c's thread was started
 static char g_session_id[80], g_session_key[160];
-static atomic_int g_ended;      // the thread gave up (the server refused the gamertag or its PIN)
+static atomic_int g_ended;      // the server refused the gamertag or its PIN (the thread gave up), or wants the consent
+static atomic_int g_consent;    // the pages stored the consent on the server (seat_consent_given)
 
 
 static int setting(const char *key, const char *env, char *out, size_t cap) {
@@ -80,12 +84,10 @@ static int register_name(void) {
     return 1;
 }
 
-// friend_add: each name asked (or their request accepted), with the privacy consent the friends routes need
+// friend_add: each name asked (or their request accepted); the friends routes need the privacy consent
 static void add_friends(void) {
     char list[512];
     if (!setting("friend_add", "SFMP_FRIEND_ADD", list, sizeof list)) return;
-    char consent[8];
-    setting("consent18", "SFMP_CONSENT18", consent, sizeof consent);
     SeatApiPresence p;
     memset(&p, 0, sizeof p);
     SeatApiResult r = seatapi_sign_in(g_accounts, g_name, g_pin, &p);
@@ -94,11 +96,12 @@ static void add_friends(void) {
         return;
     }
     if (p.privacy_known && !p.privacy_accepted) {
-        if (strcmp(consent, "1")) {
-            static const SfmpText need = {K("sfmp.seat.friends_privacy", "SpaceAnimalsMP: friends need the server's privacy policy accepted "
-                                                                         "(consent18 = 1 in the mod's settings)")};
+        const char *dev = getenv("SFMP_CONSENT18");
+        if (!dev || strcmp(dev, "1")) {   // never the one saved here: it may be for an older policy
+            static const SfmpText need = {K("sfmp.friends.need_consent", "Friends need the server's privacy policy accepted.")};
             sfmp_notice(10, need.key, need.en, NULL);
             seatapi_presence_end(g_accounts, p.token);
+            account_consent_sync(1);
             return;
         }
         r = seatapi_privacy_put(g_accounts, p.token, 1, p.privacy_version);
@@ -182,12 +185,27 @@ static void seat_thread(void *arg) {
         SeatApiView v;
         memset(&v, 0, sizeof v);
         int joining = !g_session_id[0];
+        atomic_store(&g_consent, 0);   // before the server is asked: a consent given meanwhile is not missed
         SeatApiResult r = joining ? seatapi_join_account(g_base, g_accounts, g_name, g_pin, &v)
                                   : seatapi_poll(g_base, g_session_id, g_session_key, &v);
+        int unaccepted = r.status == 403 && !strcmp(r.code, "PRIVACY_REQUIRED");
+        if (!unaccepted) atomic_store(&g_ended, 0);
         if (r.status / 100 != 2) {
             // At an Identity Provider's server a token the server did not take (401 TOKEN_INVALID: its keys not read
             // yet, a clock apart) is no wrong PIN: asked again like a server that is not there.
             int token_refused = joining && r.status == 401 && !strcmp(r.code, "TOKEN_INVALID");
+            if (unaccepted) {   // the pages ask for the consent, then the seat is asked for again
+                static const SfmpText need = {K("sfmp.profile.e_privacy_required", "This server asks you to accept its privacy policy first.")};
+                if (!atomic_exchange(&g_ended, 1)) {   // said once, not at each refusal
+                    sfmp_log("seat: the server wants its privacy policy accepted first");
+                    sfmp_notice(10, need.key, need.en, NULL);
+                }
+                uint64_t again = plat_ms() + 60000;   // the consent may also be given on another device
+                for (int asked = 0; !atomic_load(&g_stop) && !atomic_load(&g_consent) && plat_ms() < again; plat_sleep_ms(100))
+                    if (!asked) asked = account_consent_sync(1);   // not queued while the core has not started
+                if (atomic_load(&g_consent)) atomic_store(&g_ended, 0);   // the seat is near: ONLINE BATTLE waits for it
+                continue;
+            }
             if (!token_refused && (r.status == 401 || r.status == 403)) {   // a wrong PIN or a ban: asking again changes nothing
                 sfmp_notice(10, K("sfmp.seat.refused", "SpaceAnimalsMP: the seat server refused {name} ({detail})"), "name", g_name, "detail",
                             r.message[0] ? r.message : r.code, NULL);
@@ -257,6 +275,9 @@ static void stop_locked(void) {
     g_thread = NULL;
     atomic_store(&g_active, 0);
 }
+
+// The player accepted the policy and the server has it: a seat refused for want of it is asked for again.
+void seat_consent_given(void) { atomic_store(&g_consent, 1); }
 
 int seat_start(void) {
     plat_lock(&g_life);
@@ -342,7 +363,8 @@ void seat_stop(void) {
 }
 
 // What the pages show (ui_online.c): SEAT_NONE no account started, SEAT_WAITING signing in or queued, SEAT_SEATED the ticket
-// is held, SEAT_REFUSED the server refused the gamertag or its PIN. base and name: the seat server and the gamertag.
+// is held, SEAT_REFUSED the server refused the gamertag or its PIN, or wants its policy accepted. base and name: the
+// seat server and the gamertag.
 int seat_status(char *base, size_t bcap, char *name, size_t ncap) {
     if (bcap) base[0] = 0;
     if (ncap) name[0] = 0;

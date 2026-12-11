@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: choisissez un gamertag (EN LIGNE dans le menu, F1 : 3 à 16 lettres, chiffres, _ ou -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: demande d'ami à {name} : {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: demande d'ami envoyée à {name} (ou la sienne acceptée)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: pour les amis, il faut accepter la politique de confidentialité du serveur (consent18 = 1 dans les paramètres du mod)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: le PIN dans les paramètres du mod ne fait pas 6 chiffres",
  "sfmp.seat.refused": "SpaceAnimalsMP: le serveur a refusé {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: le gamertag {name} n'a pas pu être créé ({detail})",

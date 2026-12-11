@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: hãy chọn một gamertag (TRỰC TUYẾN trong menu, F1: 3-16 chữ cái, chữ số, _ hoặc -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: lời mời kết bạn tới {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: đã gửi lời mời kết bạn tới {name} (hoặc đã chấp nhận lời mời của họ)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: tính năng bạn bè cần bạn đồng ý với chính sách quyền riêng tư của máy chủ (consent18 = 1 trong cài đặt của mod)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: mã PIN trong cài đặt của mod không phải 6 chữ số",
  "sfmp.seat.refused": "SpaceAnimalsMP: máy chủ đã từ chối {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: không đăng ký được gamertag {name} ({detail})",

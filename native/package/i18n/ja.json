@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: ゲーマータグを決めてください（メニュー（F1）の「オンライン」。3～16文字の英数字、_ または -）",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: {name} へのフレンド申請：{detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: {name} にフレンド申請を送りました（または相手の申請を承認しました）",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: フレンド機能には、サーバーのプライバシーポリシーへの同意が必要です（MODの設定で consent18 = 1）",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: MODの設定にあるPINが6桁の数字ではありません",
  "sfmp.seat.refused": "SpaceAnimalsMP: サーバーが {name} を拒否しました（{detail}）",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: ゲーマータグ {name} を登録できませんでした（{detail}）",

@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: एक गेमरटैग चुनें (मेन्यू में ऑनलाइन, F1: 3-16 अक्षर, अंक, _ या -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: {name} को फ़्रेंड रिक्वेस्ट: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: {name} को फ़्रेंड रिक्वेस्ट भेज दी गई (या उनकी रिक्वेस्ट स्वीकार हो गई)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: दोस्तों के लिए सर्वर की प्राइवेसी पॉलिसी स्वीकार करना ज़रूरी है (मॉड की सेटिंग्स में consent18 = 1)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: मॉड की सेटिंग्स में PIN 6 अंकों का नहीं है",
  "sfmp.seat.refused": "SpaceAnimalsMP: साइन-इन सर्वर ने {name} को मना कर दिया ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: गेमरटैग {name} रजिस्टर नहीं हो सका ({detail})",

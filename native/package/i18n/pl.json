@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: wybierz gamertag (ONLINE w menu, F1: 3-16 liter, cyfr, _ lub -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: zaproszenie do znajomych dla gracza {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: wysłano zaproszenie do znajomych, gracz {name} (lub przyjęto zaproszenie od tej osoby)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: znajomi wymagają akceptacji polityki prywatności serwera (consent18 = 1 w ustawieniach moda)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: PIN w ustawieniach moda nie ma 6 cyfr",
  "sfmp.seat.refused": "SpaceAnimalsMP: serwer odrzucił logowanie, gracz {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: nie udało się zarejestrować gamertagu {name} ({detail})",

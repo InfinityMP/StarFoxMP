@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: اختر gamertag (تبويب أونلاين في القائمة، F1: 3-16 حرفا أو رقما أو _ أو -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: طلب الصداقة إلى {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: أرسل طلب الصداقة إلى {name} (أو قبل طلبه)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: ميزة الأصدقاء تحتاج إلى الموافقة على سياسة الخصوصية للخادم (consent18 = 1 في إعدادات المود)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: رمز PIN في إعدادات المود ليس من 6 أرقام",
  "sfmp.seat.refused": "SpaceAnimalsMP: رفض الخادم {name}، السبب: {detail}",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: تعذر تسجيل gamertag {name}، السبب: {detail}",

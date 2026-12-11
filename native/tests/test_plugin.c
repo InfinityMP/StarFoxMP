@@ -2273,6 +2273,24 @@ static int said_until(const char *what) {
     return 0;
 }
 
+// The fake server's policy becomes `text`, and it refuses who has not accepted it (enforce) or not.
+static void fake_policy(const char *seat_url, const char *text, int enforce) {
+    char url[300], json[300];
+    snprintf(url, sizeof url, "%s/test/v1/config", seat_url);
+    snprintf(json, sizeof json, "{\"text\": \"%s\", \"enforce\": %s}", text, enforce ? "true" : "false");
+    char body[256];
+    PlatHttpResult h = plat_http("POST", url, NULL, json, body, sizeof body, 5000);
+    CHECK(h.status / 100 == 2);
+}
+// `name` accepts the fake server's policy of now, as the pages would have it stored.
+static void fake_accept(const char *seat_url, const char *name, const char *pin) {
+    SeatApiPresence p;
+    memset(&p, 0, sizeof p);
+    CHECK(seatapi_sign_in(seat_url, name, pin, &p).status == 200);
+    CHECK(seatapi_privacy_put(seat_url, p.token, 1, p.privacy_version).status / 100 == 2);
+    seatapi_presence_end(seat_url, p.token);
+}
+
 static void test_ui_online(const char *seat_url) {
     char pin[16] = "", line[300];
     ui_reset();
@@ -2623,6 +2641,7 @@ static void test_ui_online(const char *seat_url) {
     set("pin_name", "Rafa");
     set("pin", "222222");
     set("consent18", "1");
+    fake_accept(seat_url, "Rafa", "222222");
     g_ui_fake.home_item = NULL;
     CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_nhome == 0);
     CHECK(step_until(UI_STEP_DONE) && nav_shown("friends") == 1 && nav_shown("connection") == 1);
@@ -2686,6 +2705,72 @@ static void test_ui_online(const char *seat_url) {
     if (g_ui_close) g_ui_close(NULL);
     if (g_exit_cb) g_exit_cb(g_exit_user);
     sfmp_log_open();
+
+    // the policy changed since the player accepted it: the next start asks again
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("discord_shown", "1");
+    mode_env("trace");
+    set("provider", "starfoxmp");
+    set("seat", seat_url);
+    set("pin_name", "Rafa");
+    set("pin", "222222");
+    set("consent18", "1");
+    fake_policy(seat_url, "A changed policy.", 0);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0);
+    for (int i = 0; i < 200 && setting_is("consent18", "1"); i++) usleep(50000);
+    CHECK(!setting_is("consent18", "1") && step_until(UI_STEP_PRIVACY));
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+
+    // a friend request waiting in the settings does not accept the new policy for the player
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("discord_shown", "1");
+    mode_env("online");
+    set("provider", "starfoxmp");
+    set("seat", seat_url);
+    set("pin_name", "Rafa");
+    set("pin", "222222");
+    set("consent18", "1");
+    set("friend_add", "Luz");
+    fake_policy(seat_url, "A new policy.", 0);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_cfg.mode == SFMP_ONLINE);
+    for (int i = 0; i < 200 && setting_is("consent18", "1"); i++) usleep(50000);
+    CHECK(!setting_is("consent18", "1") && step_until(UI_STEP_PRIVACY) && setting_is("friend_add", "Luz"));
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+
+    // a server that refuses the seat until its policy is accepted: the page accepts it, also after the game asked for
+    // its ticket, and this run is seated
+    ui_reset();
+    g_nsettings = 0;
+    set("update", "off");
+    set("discord_shown", "1");
+    mode_env("online");
+    set("provider", "starfoxmp");
+    set("seat", seat_url);
+    set("pin_name", "Rafa");
+    set("pin", "222222");
+    set("consent18", "1");
+    fake_policy(seat_url, "Another new policy.", 1);
+    CHECK(sar_plugin_init(&g_api_fake, 1, NULL) == 0 && g_cfg.mode == SFMP_ONLINE);
+    CHECK(seat_ticket_wait(1500) == 0 && step_until(UI_STEP_PRIVACY) && !setting_is("consent18", "1"));
+    CHECK(seat_status(NULL, 0, NULL, 0) == SEAT_REFUSED);
+    CHECK(ui_until("connection", "This server asks you to accept its privacy policy first."));
+    ui_build("setup", 1);
+    CHECK(ui_until("setup", "Another new policy."));
+    entry_act("setup", "privacy.accept");
+    CHECK(setting_is("consent18", "1") && seat_ticket_wait(5000) == 1);
+    CHECK(seat_status(NULL, 0, NULL, 0) == SEAT_SEATED && step_until(UI_STEP_DONE));
+    if (g_ui_close) g_ui_close(NULL);
+    if (g_exit_cb) g_exit_cb(g_exit_user);
+    sfmp_log_open();
+    fake_policy(seat_url, "The last policy.", 0);
 }
 
 // ---- prof.c: where a slow frame's time went ---------------------------------------------------------------------------

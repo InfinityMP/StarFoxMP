@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: выберите gamertag (ОНЛАЙН в меню, F1: 3-16 букв, цифр, _ или -)",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: запрос в друзья игроку {name}: {detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: запрос в друзья игроку {name} отправлен (или принят встречный)",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: для друзей нужно принять политику конфиденциальности сервера (consent18 = 1 в настройках мода)",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: PIN-код в настройках мода не из 6 цифр",
  "sfmp.seat.refused": "SpaceAnimalsMP: сервер отказал игроку {name} ({detail})",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: не удалось зарегистрировать gamertag {name} ({detail})",

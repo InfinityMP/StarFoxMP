@@ -239,7 +239,6 @@
  "sfmp.seat.choose_tag": "SpaceAnimalsMP: 請選一個玩家代號（選單中的「線上」，F1：3-16 個字母、數字、_ 或 -）",
  "sfmp.seat.friend_failed": "SpaceAnimalsMP: 向 {name} 送出好友申請：{detail}",
  "sfmp.seat.friend_sent": "SpaceAnimalsMP: 已向 {name} 送出好友申請（或已接受對方的申請）",
- "sfmp.seat.friends_privacy": "SpaceAnimalsMP: 好友功能需要先接受伺服器的隱私權政策（在模組設定中設為 consent18 = 1）",
  "sfmp.seat.pin_bad": "SpaceAnimalsMP: 模組設定中的 PIN 不是 6 位數字",
  "sfmp.seat.refused": "SpaceAnimalsMP: 伺服器拒絕了 {name}（{detail}）",
  "sfmp.seat.register_failed": "SpaceAnimalsMP: 無法註冊玩家代號 {name}（{detail}）",

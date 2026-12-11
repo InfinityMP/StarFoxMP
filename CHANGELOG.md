@@ -3,6 +3,10 @@
 What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
+## Unreleased
+
+- **A changed privacy policy is asked about again.** When the server's privacy policy changes, the mod asks you to read and accept the new one at the next start. Until you do, friends and invitations are paused. If the server requires it before you play, accept it and the game connects without a restart.
+
 ## 0.3.2 - 2026-12-11
 
 These are changes to the server: they reach you when the server you play on is updated. The mod itself is the same as 0.3.1.

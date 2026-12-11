@@ -146,6 +146,7 @@ void seat_stop(void);
 // The account in the settings changed: the seat starts again with it while the game has not signed in. 1: this run
 // plays as the settings say; 0: the change is the next start's. Waits for the seat's thread: never the UI thread.
 int seat_apply(void);
+void seat_consent_given(void);     // the pages stored the player's consent: a seat refused for want of it goes on
 // 1 once seated: the seat server, the accounts address (its Identity Provider's, or the server), gamertag and PIN
 int seat_credentials(char *server, size_t scap, char *accounts, size_t acap, char *name, size_t ncap, char *pin,
                      size_t pcap);
