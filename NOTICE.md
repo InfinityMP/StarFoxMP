@@ -1,6 +1,6 @@
 # NOTICE
 
-StarFoxMP is free software under the **GNU General Public License, version 3 or later** (`LICENSE`).
+SpaceAnimalsMP is free software under the **GNU General Public License, version 3 or later** (`LICENSE`).
 Copyright (C) 2026 Alexandre and contributors.
 
 ## NobodyPlaysLonelyNow and MKWMP
@@ -13,10 +13,10 @@ says how.
 
 What is in this repository:
 
-- **The server** (`rust/`): StarFoxMP's identity and Star Fox's rules (`rust/rules`) and the server program
+- **The server** (`rust/`): SpaceAnimalsMP's identity and the game's rules (`rust/rules`) and the server program
   (`rust/server`), on `npln/rust`. `config/`, `deploy/docker/`, `compose.yaml`, `.env.example` and `tools/host/` are
   adapted from MKWMP.
-- **The mod** (`native/src/`): StarFoxMP's own code, on `npln/mod-core`; it follows the design adapted from MKWMP
+- **The mod** (`native/src/`): SpaceAnimalsMP's own code, on `npln/mod-core`; it follows the design adapted from MKWMP
   where its comments say so.
 
 ## Third-party components
@@ -29,8 +29,7 @@ What is in this repository:
 ## SpaceAnimalsRecomp
 
 The mod is a plugin that SpaceAnimalsRecomp by SerenityG4K (github.com/SerenityG4K/SpaceAnimalsRecomp, GPL-3.0)
-loads from its `mods` folder; StarFoxMP does not ship it. SpaceAnimalsRecomp contains no game code or assets: it
-builds the game on the player's device from the player's own copy.
+loads from its `mods` folder; SpaceAnimalsMP does not ship it.
 
-Star Fox belongs to its owner. StarFoxMP ships none of the game's code or assets, and it is not affiliated with or
+The game belongs to its owner. SpaceAnimalsMP ships none of the game's code or assets, and it is not affiliated with or
 endorsed by SpaceAnimalsRecomp's author or by the game's publisher.

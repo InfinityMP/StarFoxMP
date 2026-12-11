@@ -1,6 +1,6 @@
-// Online mode: the game's own NPLN client, sent to a StarFoxMP lobby instead of the console maker's servers.
+// Online mode: the game's own NPLN client, sent to a SpaceAnimalsMP lobby instead of the console maker's servers.
 //
-// Star Fox runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P),
+// The game runs the same NPLN stack as MKW (gRPC over TLS with its own OpenSSL, libjuice ICE for P2P),
 // so this is the recipe of MKWMP's npln.c. The sockets themselves are netsock.c's (the runtime has
 // no network); this file
 //   - answers the network service account: available, an id derived from the player's name, and the lobby ticket as
@@ -215,7 +215,7 @@ static void ov_account_available(SarCpu *c) {
     if (ready) { ret_x(c, 0); return; }
     atomic_store(&g_sign_in_refused, plat_ms());
     if (!shown)
-        sfmp_notice(10, K("sfmp.notice.not_connected", "StarFoxMP: to play online, choose a server and a gamertag first (ONLINE in the menu, F1)"),
+        sfmp_notice(10, K("sfmp.notice.not_connected", "SpaceAnimalsMP: to play online, choose a server and a gamertag first (ONLINE in the menu, F1)"),
                     NULL);
     ret_x(c, RESULT_ACCOUNT_CANCELLED);
 }
@@ -922,7 +922,7 @@ static void ov_get_members(SarCpu *c) {
 }
 // The game's cvar read (game 2.0.0: 0x710f6ac800(store, name, hash, type, 0, out*), a build-time hook): the party
 // lobby is made by the "work-in-progress vnetgameflow", which the game builds only when the bool cvar
-// net.use_netgameflow is true at its online init. It defaults to false; Nintendo's servers presumably turn it on
+// net.use_netgameflow is true at its online init. It defaults to false; the console maker's servers presumably turn it on
 // through the sign-in's "cvars" app config, which comes too late for that init. The mod answers it true.
 #define CVAR_GET_ADDR 0x710f6ac800ull
 static void ov_cvar_get(SarCpu *c) {
@@ -977,13 +977,13 @@ static void ov_show_error_result(SarCpu *c) {
     uint32_t r = (uint32_t)arg_x(c, 0);
     sfmp_log("online: the game shows error %#x (%04u-%04u), caller %#llx", r, 2000u + (r & 0x1ffu),
              (r >> 9) & 0x1fffu, (unsigned long long)c->x[30]);
-    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
+    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "SpaceAnimalsMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 static void ov_show_error_code(SarCpu *c) {
     uint64_t v = arg_x(c, 0);
     sfmp_log("online: the game shows error code %04u-%04u, caller %#llx", (unsigned)(v & 0xffffffffu),
              (unsigned)(v >> 32), (unsigned long long)c->x[30]);
-    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "StarFoxMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
+    if (!refused_just_now()) sfmp_notice(6, K("sfmp.notice.online_error", "SpaceAnimalsMP: online error (see mods/starfoxmp/starfoxmp.log)"), NULL);
 }
 
 typedef struct { const char *name; SarGuestFn fn; } Reg;

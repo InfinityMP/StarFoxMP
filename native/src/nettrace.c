@@ -1,6 +1,6 @@
 // The debug hook: every network-relevant SDK call the game makes, logged and passed on unchanged.
 //
-// Each name below is an import of Star Fox 2.0.0's main, so
+// Each name below is an import of the main of the game's update 2.0.0, so
 // its calls come through the PLT and reach an override without any build-time hook (sar_plugin.h, "how a hook
 // reaches the game"). An entry decodes the arguments it knows before the call and the outputs after it; the result
 // (x0) and the caller (x30) are always shown. This is how the game's online start-up is mapped live: which names it

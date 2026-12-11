@@ -1,6 +1,6 @@
-// StarFoxMP's pages in SpaceAnimalsRecomp's menu (extension "ui", sar_ui.h). In the game: F1 (Insert; on a controller
+// SpaceAnimalsMP's pages in SpaceAnimalsRecomp's menu (extension "ui", sar_ui.h). In the game: F1 (Insert; on a controller
 // Guide, or Back and Start together) opens the runtime's menu; the pages are the tab ONLINE after the runtime's own,
-// and Mods > StarFoxMP > Options. The sidebar shows what can be reached now:
+// and Mods > SpaceAnimalsMP > Options. The sidebar shows what can be reached now:
 //
 //   until the player is connected (a server, a gamertag on it, its privacy policy accepted)
 //     Get connected  the setup, one step at a time (ui_online.c)
@@ -216,7 +216,7 @@ static void updates_build(const SarUiBuilder *b, void *user) {
     if (b->opened) features_updates_begin(), asking = 0;
     update_view(&v);
     b->section(b, T(K("sfmp.nav.updates", "Updates")));
-    textf(b, SAR_UI_TONE_NORMAL, "StarFoxMP %s", v.current[0] ? v.current : SFMP_VERSION);
+    textf(b, SAR_UI_TONE_NORMAL, "SpaceAnimalsMP %s", v.current[0] ? v.current : SFMP_VERSION);
     int mode = is("update", "off") ? 0 : is("update", "install") ? 2 : 1;
     if (b->row_choice(b, "update.mode", T(K("sfmp.update.at_start", "At each start")),
                       T(K("sfmp.update.at_start_desc", "Whether the mod looks for a newer release when the game starts.")), modes, 3,
@@ -240,7 +240,7 @@ static void updates_build(const SarUiBuilder *b, void *user) {
         b->text(b, SAR_UI_TONE_OK, T(K("sfmp.update.current", "Up to date.")));
         break;
     case UPDATE_AVAILABLE:
-        SAY(SAR_UI_TONE_INFO, K("sfmp.update.available", "StarFoxMP {version} is available."), "version", v.latest);
+        SAY(SAR_UI_TONE_INFO, K("sfmp.update.available", "SpaceAnimalsMP {version} is available."), "version", v.latest);
         if (v.notes[0]) b->text(b, SAR_UI_TONE_DIM, v.notes);
         if (!v.can_install) {
             b->text(b, SAR_UI_TONE_DIM,
@@ -273,12 +273,12 @@ static void updates_build(const SarUiBuilder *b, void *user) {
         else SAY(SAR_UI_TONE_DIM, K("sfmp.update.checked_ago", "Checked {n} min ago."), "n", sfmp_num(minutes, sizeof minutes, ago));
     }
     if (v.online_blocked)
-        SAY(SAR_UI_TONE_WARN, K("sfmp.update.min", "{server} lets only StarFoxMP {version} or newer online."), "server", v.min_server,
+        SAY(SAR_UI_TONE_WARN, K("sfmp.update.min", "{server} lets only SpaceAnimalsMP {version} or newer online."), "server", v.min_server,
             "version", v.min_version);
     if (asking && v.state == UPDATE_AVAILABLE) {
         char text[512];
         sfmp_trf(b, text, sizeof text,
-                 K("sfmp.update.confirm_text", "The game closes now, StarFoxMP {version} is installed, and the game starts again."),
+                 K("sfmp.update.confirm_text", "The game closes now, SpaceAnimalsMP {version} is installed, and the game starts again."),
                  "version", v.latest, NULL);
         int r = b->ask(b, "update.confirm", T(K("sfmp.update.confirm", "Install the update?")), text, install, 1, SAR_UI_BUTTON_PRIMARY);
         if (r) asking = 0;
@@ -297,7 +297,7 @@ static void community_build(const SarUiBuilder *b, void *user) {
     }
     const uint32_t logo = ui_welcome_logo();   // (0 until the worker decoded it, or without the file)
     const SarUiIcon icon = {.kind = SAR_UI_ICON_TEXTURE, .texture = logo};
-    if (b->card(b, "community.discord", T(K("sfmp.community.join", "Join StarFoxMP's Discord")),
+    if (b->card(b, "community.discord", T(K("sfmp.community.join", "Join SpaceAnimalsMP's Discord")),
                 T(K("sfmp.community.join_desc", "Find players, ask for help and follow the releases. Opens the invitation in your "
                                                 "browser.")),
                 logo ? &icon : NULL, SAR_UI_TONE_INFO))
@@ -331,7 +331,7 @@ static PlatLock g_nav_lock = PLAT_LOCK_INIT;   // builds, the online core's work
 static int g_nav_done = -1, g_nav_requests = -1;   // what the sidebar shows now (-1: nothing registered yet)
 
 static int page_put(const SarUiApi *ui, int done) {
-    SarUiPage page = {.size = sizeof page, .layout = SAR_UI_LAYOUT_SIDEBAR_CONTENT, .id = PAGE, .title = "StarFoxMP",
+    SarUiPage page = {.size = sizeof page, .layout = SAR_UI_LAYOUT_SIDEBAR_CONTENT, .id = PAGE, .title = "SpaceAnimalsMP",
                       .start_entry = done ? "connection" : "setup"};
     return ui->page(ui->ctx, &page) != 0;
 }
@@ -416,12 +416,12 @@ int ui_start(void) {
     i18n_start();
     const SarUiApi *ui = sar_ui_get(g_api);
     if (!table_ok(ui)) {
-        sfmp_log("ui: this runtime has no \"ui\" extension: StarFoxMP runs from its settings (mod-settings/starfoxmp.ini)");
+        sfmp_log("ui: this runtime has no \"ui\" extension: SpaceAnimalsMP runs from its settings (mod-settings/starfoxmp.ini)");
         return 0;
     }
     int step = ui_online_step(), done = step == UI_STEP_DONE;   // (unknown this early, mostly: ui_nav_sync follows)
     if (!page_put(ui, done)) {
-        sfmp_log("ui: the runtime refused StarFoxMP's page");
+        sfmp_log("ui: the runtime refused SpaceAnimalsMP's page");
         return 0;
     }
     int pages = ui_online_register(ui) + ui_friends_register(ui) + ui_welcome_register(ui);
@@ -433,7 +433,7 @@ int ui_start(void) {
                     .title_key = tab_title.key};
     int tabbed = ui->tab(ui->ctx, &tab);
     if (ui->home_item) {   // the start screen's dock, once it loads plugins; the game's menu shows none
-        SarUiHomeItem home = {.size = sizeof home, .kind = SAR_UI_HOME_DOCK, .id = "starfoxmp", .title = "StarFoxMP",
+        SarUiHomeItem home = {.size = sizeof home, .kind = SAR_UI_HOME_DOCK, .id = "starfoxmp", .title = "SpaceAnimalsMP",
                               .subtitle = home_subtitle.en, .page = PAGE, .subtitle_key = home_subtitle.key};
         ui->home_item(ui->ctx, &home);
     }
@@ -442,7 +442,7 @@ int ui_start(void) {
     ui_toast_holds(ui, 1);
     ui->on_close(ui->ctx, on_close, NULL);
     g_ui = ui;
-    sfmp_log("ui: StarFoxMP's pages are in the menu (F1): %d entries, %d pages over them, %s", n, pages,
-             tabbed ? "the tab ONLINE and Mods > StarFoxMP > Options" : "Mods > StarFoxMP > Options");
+    sfmp_log("ui: SpaceAnimalsMP's pages are in the menu (F1): %d entries, %d pages over them, %s", n, pages,
+             tabbed ? "the tab ONLINE and Mods > SpaceAnimalsMP > Options" : "Mods > SpaceAnimalsMP > Options");
     return 1;
 }

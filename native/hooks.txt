@@ -1,4 +1,4 @@
-# StarFoxMP: functions whose direct calls (bl/b) must reach the mod's overrides. SpaceAnimalsRecomp merges this file
+# SpaceAnimalsMP: functions whose direct calls (bl/b) must reach the mod's overrides. SpaceAnimalsRecomp merges this file
 # into its build (docs/PLUGIN-ABI.md, "Build-time hooks"); a change asks the player to rebuild.
 # Format: <module> <exported symbol> | <module> 0x<offset from the module base>.
 #

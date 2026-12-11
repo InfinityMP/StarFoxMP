@@ -991,7 +991,7 @@ static int setting_is(const char *k, const char *v) {
     return fk_setting_get(k, out, sizeof out) && !strcmp(out, v);
 }
 #ifndef DISCORD_INVITE_SET
-#define DISCORD_INVITE_SET 1   // features.c has StarFoxMP's invite
+#define DISCORD_INVITE_SET 1   // features.c has SpaceAnimalsMP's invite
 #endif
 static void test_features(void) {
     reset();
@@ -1520,7 +1520,7 @@ static int fu_ask(void *ctx, const SarUiAsk *a) {
 static const char *fu_text(void *ctx, const char *key, const char *fallback) {
     static const char *const kCatalog[][2] = {
         {"sfmp.setup.provider_about", "QUEM OPERA OS SERVIDORES"},
-        {"sfmp.community.notice", "Discord ({url}) StarFoxMP"},
+        {"sfmp.community.notice", "Discord ({url}) SpaceAnimalsMP"},
         {"sfmp.srv.no_directory", "SEM LISTA: {provider}"},
         {"npln.update.feed_http", "Lista: HTTP %d."},
         {"npln.update.install_failed", "Falhou: %s"},   // a conversion the English text has not
@@ -1871,14 +1871,14 @@ static void test_ui(void) {
     CHECK(strstr(g_text, "Saved starfoxmp-bug-") != NULL && g_invalidated >= 1);
     g_press = "bug.issue";
     ui_build("bug", 0);
-    CHECK(strstr(g_opened_url, "github.com/InfinityMP/starfoxmp/issues/new") != NULL);
+    CHECK(strstr(g_opened_url, "github.com/InfinityMP/SpaceAnimalsMP/issues/new") != NULL);
     g_press = "bug.copy";
     ui_build("bug", 0);
     CHECK(strstr(g_clip, "starfoxmp-bug-") != NULL);
 
     // Updates: the version, the channel and the mode's settings; a development build has nothing to check
     ui_build("updates", 1);
-    CHECK(strstr(g_text, "StarFoxMP " SFMP_VERSION) != NULL && g_built.choices == 2 && strstr(g_text, "Check now") != NULL);
+    CHECK(strstr(g_text, "SpaceAnimalsMP " SFMP_VERSION) != NULL && g_built.choices == 2 && strstr(g_text, "Check now") != NULL);
     g_choose_id = "update.channel"; g_choose = 1;
     ui_build("updates", 0);
     CHECK(setting_is("update_channel", "alpha"));
@@ -2135,7 +2135,7 @@ static void test_welcome(void) {
     CHECK(about(g_column[0].weight, 1.1f) && g_column[0].align == SAR_UI_ALIGN_CENTER && about(g_column[0].inset, 40) &&
           g_column[0].flags == SAR_UI_COLUMN_DARK && g_column[0].background != NULL && g_column[0].size == sizeof(SarUiColumn));
     CHECK(about(g_column[1].weight, 1) && g_column[1].align == SAR_UI_ALIGN_START && !g_column[1].background && !g_column[1].flags);
-    CHECK(strstr(g_text, "You're invited\nStarFoxMP\nJoin the Discord\n") != NULL && strstr(g_text, "StarFoxMP on Discord\n") != NULL);
+    CHECK(strstr(g_text, "You're invited\nSpaceAnimalsMP\nJoin the Discord\n") != NULL && strstr(g_text, "SpaceAnimalsMP on Discord\n") != NULL);
     CHECK(strstr(g_text, "ONLINE > Community.\nNot now\ndiscord.gg/CE4yubxBR4\n") != NULL && strstr(g_text, "https://") == NULL);
     // the pictures come from the worker: the logo on the card, the art under it, cut to the column's box, and the
     // dark card over the art, 22 units inside the box
@@ -2325,7 +2325,7 @@ static void test_ui_online(const char *seat_url) {
     }
     g_type_id = "srv.address"; g_type_text = seat_url;
     page_build("sfmp.address", 0);
-    CHECK(page_until("sfmp.address", "Use this server") && strstr(g_text, "This is a StarFoxMP server.") != NULL);
+    CHECK(page_until("sfmp.address", "Use this server") && strstr(g_text, "This is a SpaceAnimalsMP server.") != NULL);
     CHECK(strstr(g_text, "Ping") != NULL && strstr(g_text, " ms") != NULL && strstr(g_text, "0/24 playing") != NULL &&
           strstr(g_text, "Server version") != NULL);
     g_opens = 0;

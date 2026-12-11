@@ -1,4 +1,4 @@
-// StarFoxMP's side of the mod core (npln/mod-core): the symbols it leaves to the mod.
+// SpaceAnimalsMP's side of the mod core (npln/mod-core): the symbols it leaves to the mod.
 //   - npln_tr(key, English): the text of a key in the mod's catalogs (i18n.c), under "npln." + key. The mod core fills
 //     these texts with printf, so a catalog's text is used only when its conversions (%s, %d...) are the English
 //     text's, in the same order; any other gives the English text.

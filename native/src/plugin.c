@@ -1,4 +1,4 @@
-// StarFoxMP's entry point: sar_plugin_init, called by SpaceAnimalsRecomp before the game code loads.
+// SpaceAnimalsMP's entry point: sar_plugin_init, called by SpaceAnimalsRecomp before the game code loads.
 #include "sfmp.h"
 
 #include <stdio.h>
@@ -29,7 +29,7 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     static char why[256];
     if (!api || api_version < 1 || !HAS(log) || !HAS(override_symbol) || !HAS(call_original) || !HAS(on_game_loaded) ||
         !HAS(call) || !HAS(guest_symbol)) {
-        snprintf(why, sizeof why, "StarFoxMP " SFMP_VERSION " needs SpaceAnimalsRecomp's plugin API version 1 or newer.");
+        snprintf(why, sizeof why, "SpaceAnimalsMP " SFMP_VERSION " needs SpaceAnimalsRecomp's plugin API version 1 or newer.");
         if (message) *message = why;
         return 1;
     }
@@ -37,25 +37,25 @@ SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_vers
     sfmp_log_open();
     sfmp_config_load();
     i18n_start();   // the notices below are in the player's language where the runtime has the mod's catalogs
-    sfmp_log("StarFoxMP %s on SpaceAnimalsRecomp %s, game %s (build %s), mode %s", SFMP_VERSION,
+    sfmp_log("SpaceAnimalsMP %s on SpaceAnimalsRecomp %s, game %s (build %s), mode %s", SFMP_VERSION,
              api->port_version ? api->port_version : "?", api->game_version ? api->game_version : "?",
              api->game_id ? api->game_id : "?", sfmp_mode_name(g_cfg.mode));
     if (api->game_version && strcmp(api->game_version, SFMP_GAME_VERSION) != 0 && g_cfg.mode != SFMP_OFF) {
         // The name overrides would still apply, but the lobby speaks to 2.0.0 games only: stay out of the way.
-        sfmp_log("game %s is not %s: StarFoxMP stays off", api->game_version, SFMP_GAME_VERSION);
+        sfmp_log("game %s is not %s: SpaceAnimalsMP stays off", api->game_version, SFMP_GAME_VERSION);
         g_cfg.mode = SFMP_OFF;
     }
     if (g_cfg.mode == SFMP_OFF) return 0;
     if (g_cfg.mode == SFMP_ONLINE && online_install() < 0) {
         g_cfg.mode = SFMP_TRACE;   // offline, but still watching: the log says why
-        sfmp_notice(8, K("sfmp.notice.not_set_up", "StarFoxMP: not set up for online play (see mods/starfoxmp/starfoxmp.log)"), NULL);
+        sfmp_notice(8, K("sfmp.notice.not_set_up", "SpaceAnimalsMP: not set up for online play (see mods/starfoxmp/starfoxmp.log)"), NULL);
     }
     // The runtime has no network and translates no crypto instruction: both are the mod's (netsock.c, sdkcrypto.c),
     // with the SDK's SwitchToFiber(0) that the NPLN client needs (fiber.c). Trace mode takes the network with net = 1.
     sdkcrypto_install();
     if (g_cfg.mode == SFMP_ONLINE || (g_cfg.mode == SFMP_TRACE && g_cfg.net)) {
         if (netsock_install() < 0)
-            sfmp_notice(8, K("sfmp.notice.no_network", "StarFoxMP: no network (see mods/starfoxmp/starfoxmp.log)"), NULL);
+            sfmp_notice(8, K("sfmp.notice.no_network", "SpaceAnimalsMP: no network (see mods/starfoxmp/starfoxmp.log)"), NULL);
         fiber_install();
     }
     if (g_cfg.mode == SFMP_ONLINE) chat_install();   // GameChat: there, and the player in no chat (chat.c)

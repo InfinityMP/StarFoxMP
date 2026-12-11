@@ -1,34 +1,36 @@
-# StarFoxMP
+# SpaceAnimalsMP
 
-**Star Fox online on your PC.** StarFoxMP is a mod for [SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp),
-the PC version built from your own copy of Star Fox for the handheld console (update 2.0.0). It takes the game's
-online modes to community StarFoxMP servers. This repository holds both halves, the mod and the server: what is Star
-Fox's own of each, on the shared engine of [NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow)
-(NPLN), which is the git submodule [`npln/`](npln).
+**SpaceAnimalsMP is the online mod for [SpaceAnimalsRecomp](https://github.com/SerenityG4K/SpaceAnimalsRecomp).** It takes
+the game's online modes to community SpaceAnimalsMP servers. This repository holds both halves, the mod and the server:
+what is this game's own of each, on the shared engine of
+[NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow) (NPLN), which is the git submodule
+[`npln/`](npln). The project was called StarFoxMP until December 2026; its ids, file names and settings still say
+`starfoxmp`.
 
 > [!WARNING]
 > **Early development.** Two games can meet in an online match on a local development server
 > (`tools/dev/loopback.ps1`), and the mod's ONLINE tab in SpaceAnimalsRecomp's menu walks you through getting
 > connected and has the server browser, your profile, friends, debug mode, bug report, updates and the community
 > invitation. The official server is in the mod's server list; releases are on the
-> [Releases](https://github.com/InfinityMP/StarFoxMP/releases) page.
+> [Releases](https://github.com/InfinityMP/SpaceAnimalsMP/releases) page.
 
 > [!IMPORTANT]
 > **Use [the latest SpaceAnimalsRecomp from our fork](https://github.com/InfinityMP/SpaceAnimalsRecomp/releases/latest).**
-> That build carries the plugin and menu features StarFoxMP needs (hold to accept, the friends shortcut, two-column
+> That build carries the plugin and menu features SpaceAnimalsMP needs (hold to accept, the friends shortcut, two-column
 > pages) until they are part of the official SpaceAnimalsRecomp. Coming from the official one, or from an older
 > version of our fork, install it once by hand: those launchers won't offer it.
 
 > [!NOTE]
-> StarFoxMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it
+> SpaceAnimalsMP is an independent community project, **not affiliated with or endorsed by the game's publisher**, and it
 > never connects to the official servers: the mod refuses every name of the console maker's and the studio's
-> servers. You need your own copy of the game. StarFoxMP ships none of the game's code or assets.
+> servers. It needs SpaceAnimalsRecomp, set up and working. Our mods contain no game files; don't ask for or share ROMs
+> or keys.
 
 ## How it works
 
-Star Fox runs the online client several games share (Nintendo's NPLN services over gRPC and TLS), with ICE (libjuice) for its
+The game runs the online client several games share (the NPLN services over gRPC and TLS), with ICE (libjuice) for its
 peer-to-peer traffic. The mod, loaded by SpaceAnimalsRecomp through its plugin API, sends the game's NPLN names to a
-StarFoxMP server, hands the game that server's certificate as the one it trusts, and answers the account checks.
+SpaceAnimalsMP server, hands the game that server's certificate as the one it trusts, and answers the account checks.
 The server ([`rust/`](rust), on NPLN's server crates) is one program: seats over HTTP, the game's lobby (NPLN), and a
 TURN relay for players the peer-to-peer traffic cannot connect directly.
 
@@ -52,7 +54,7 @@ Settings live in SpaceAnimalsRecomp's `mod-settings/starfoxmp.ini`. For developm
 ## Get the sources
 
 ```sh
-git clone --recurse-submodules https://github.com/InfinityMP/StarFoxMP.git
+git clone --recurse-submodules https://github.com/InfinityMP/SpaceAnimalsMP.git
 git submodule update --init          # in a checkout made without --recurse-submodules, and after a pull that moves npln/
 ```
 
@@ -75,7 +77,7 @@ Needs [Rust](https://rustup.rs) (stable). The binary is `rust/target/release/ser
 
 ```sh
 cargo build --release --manifest-path rust/Cargo.toml -p starfoxmp-server
-cargo test --release --manifest-path rust/Cargo.toml          # Star Fox's rules on the engine
+cargo test --release --manifest-path rust/Cargo.toml          # the game's rules on the engine
 cargo test --release --manifest-path npln/rust/Cargo.toml     # the engine's own tests
 rust/target/release/server host --public-ip <IPv4 players reach you at> --name "My server" --data <data folder>
 ```
@@ -104,8 +106,8 @@ For development, `tools/dev/loopback.ps1` builds the server and the mod and star
 | Path | What's there |
 | --- | --- |
 | [`npln/`](npln) | the shared engine (a git submodule): the protocol's contracts, the server crates, the mod core |
-| [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect, the game's hooks, the UI), `tests/`, `build_plugin.py`, `hooks.txt`; it links `npln/mod-core` as StarFoxMP |
-| [`rust/`](rust) | the server, a Cargo workspace on `npln/rust`: `rules` (StarFoxMP's identity and Star Fox's rules: its tenant, 28-character user ids, the party lobby beside the matchmaking lobby, 8 players) and `server` (the program: `host`, `seat`, `lobby`, `beholder`, `admin`) |
+| [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect, the game's hooks, the UI), `tests/`, `build_plugin.py`, `hooks.txt`; it links `npln/mod-core` as SpaceAnimalsMP |
+| [`rust/`](rust) | the server, a Cargo workspace on `npln/rust`: `rules` (SpaceAnimalsMP's identity and the game's rules: its tenant, 28-character user ids, the party lobby beside the matchmaking lobby, 8 players) and `server` (the program: `host`, `seat`, `lobby`, `beholder`, `admin`) |
 | [`config/`](config) | example server and directory configs |
 | [`deploy/docker`](deploy/docker), `compose.yaml`, `.env.example` | the server in a container |
 | [`tools/dev`](tools/dev) | the development loop: a local server and two game instances on it |
@@ -118,4 +120,4 @@ For development, `tools/dev/loopback.ps1` builds the server and the mod and star
 - The server engine and the mod core are **[NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow)**'s
   (GPL-3.0-or-later), adapted from MKWMP. [`NOTICE.md`](NOTICE.md) says what was taken from where.
 
-StarFoxMP is free software under the **GNU General Public License, version 3 or later**.
+SpaceAnimalsMP is free software under the **GNU General Public License, version 3 or later**.

@@ -1,4 +1,4 @@
-// The player's StarFoxMP account on a seat server, as MKWMP's: a gamertag (3-16 of [A-Za-z0-9_-]) proven by the
+// The player's SpaceAnimalsMP account on a seat server, as MKWMP's: a gamertag (3-16 of [A-Za-z0-9_-]) proven by the
 // 6-digit PIN the server gave for it, and friends between gamertags. The game signs in to the lobby with the seat's
 // ticket (online.c presents it as the account's id token), so the lobby knows the player by name: its user id comes
 // from the gamertag, and the game's friends list (SubscribeFriendUsers) is the gamertag's friends.
@@ -63,7 +63,7 @@ static int register_name(void) {
     if (r.status / 100 != 2 || !seatapi_pin_ok(pin)) {
         char detail[280];
         snprintf(detail, sizeof detail, "%d %s: %s", r.status, r.code, r.message);
-        sfmp_notice(10, K("sfmp.seat.register_failed", "StarFoxMP: the gamertag {name} could not be registered ({detail})"), "name",
+        sfmp_notice(10, K("sfmp.seat.register_failed", "SpaceAnimalsMP: the gamertag {name} could not be registered ({detail})"), "name",
                     g_name, "detail", detail, NULL);
         return 0;
     }
@@ -73,7 +73,7 @@ static int register_name(void) {
     if (g_api->setting_set) g_api->setting_set("pin", pin);
     char line[400];   // the PIN: on the screen only, never in a log
     sfmp_trf(NULL, line, sizeof line,
-             K("sfmp.seat.registered", "StarFoxMP: {name} is your gamertag. Your PIN is {pin}: keep it to sign in elsewhere."), "name",
+             K("sfmp.seat.registered", "SpaceAnimalsMP: {name} is your gamertag. Your PIN is {pin}: keep it to sign in elsewhere."), "name",
              g_name, "pin", pin, NULL);
     if (g_api->notice) g_api->notice(line, 15);
     sfmp_log("seat: %s registered (its PIN is in the settings)", g_name);
@@ -95,7 +95,7 @@ static void add_friends(void) {
     }
     if (p.privacy_known && !p.privacy_accepted) {
         if (strcmp(consent, "1")) {
-            static const SfmpText need = {K("sfmp.seat.friends_privacy", "StarFoxMP: friends need the server's privacy policy accepted "
+            static const SfmpText need = {K("sfmp.seat.friends_privacy", "SpaceAnimalsMP: friends need the server's privacy policy accepted "
                                                                          "(consent18 = 1 in the mod's settings)")};
             sfmp_notice(10, need.key, need.en, NULL);
             seatapi_presence_end(g_accounts, p.token);
@@ -113,10 +113,10 @@ static void add_friends(void) {
         if (!seatapi_name_ok(tok)) { sfmp_log("seat: friends: \"%s\" is no gamertag", tok); continue; }
         r = seatapi_friend_request(g_accounts, p.token, tok);
         if (r.status / 100 == 2) {
-            static const SfmpText sent = {K("sfmp.seat.friend_sent", "StarFoxMP: friend request to {name} sent (or theirs accepted)")};
+            static const SfmpText sent = {K("sfmp.seat.friend_sent", "SpaceAnimalsMP: friend request to {name} sent (or theirs accepted)")};
             sfmp_notice(6, sent.key, sent.en, "name", tok, NULL);
         } else {
-            static const SfmpText failed = {K("sfmp.seat.friend_failed", "StarFoxMP: friend request to {name}: {detail}")};
+            static const SfmpText failed = {K("sfmp.seat.friend_failed", "SpaceAnimalsMP: friend request to {name}: {detail}")};
             const char *detail = r.message[0] ? r.message : r.code;
             sfmp_notice(6, failed.key, failed.en, "name", tok, "detail", detail, NULL);
             all_sent = 0;
@@ -189,7 +189,7 @@ static void seat_thread(void *arg) {
             // yet, a clock apart) is no wrong PIN: asked again like a server that is not there.
             int token_refused = joining && r.status == 401 && !strcmp(r.code, "TOKEN_INVALID");
             if (!token_refused && (r.status == 401 || r.status == 403)) {   // a wrong PIN or a ban: asking again changes nothing
-                sfmp_notice(10, K("sfmp.seat.refused", "StarFoxMP: the seat server refused {name} ({detail})"), "name", g_name, "detail",
+                sfmp_notice(10, K("sfmp.seat.refused", "SpaceAnimalsMP: the seat server refused {name} ({detail})"), "name", g_name, "detail",
                             r.message[0] ? r.message : r.code, NULL);
                 atomic_store(&g_ended, 1);
                 return;
@@ -222,12 +222,12 @@ static int start_locked(int quiet) {
     setting("pin", "SFMP_PIN", pin, sizeof pin);
     if (!seatapi_name_ok(name)) {
         if (!quiet)
-            sfmp_notice(10, K("sfmp.seat.choose_tag", "StarFoxMP: choose a gamertag (ONLINE in the menu, F1: 3-16 letters, digits, _ or -)"),
+            sfmp_notice(10, K("sfmp.seat.choose_tag", "SpaceAnimalsMP: choose a gamertag (ONLINE in the menu, F1: 3-16 letters, digits, _ or -)"),
                         NULL);
         return 0;
     }
     if (pin[0] && !seatapi_pin_ok(pin)) {
-        if (!quiet) sfmp_notice(10, K("sfmp.seat.pin_bad", "StarFoxMP: the PIN in the mod's settings is not 6 digits"), NULL);
+        if (!quiet) sfmp_notice(10, K("sfmp.seat.pin_bad", "SpaceAnimalsMP: the PIN in the mod's settings is not 6 digits"), NULL);
         return 0;
     }
     char identity[256], accounts[300];

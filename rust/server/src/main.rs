@@ -1,5 +1,5 @@
-//! The StarFoxMP server, `server` (`server.exe` on Windows): the shared NPLN server program (`npln/rust/server`, which
-//! says what its commands are) as StarFoxMP, with Star Fox's rules.
+//! The SpaceAnimalsMP server, `server` (`server.exe` on Windows): the shared NPLN server program (`npln/rust/server`, which
+//! says what its commands are) as SpaceAnimalsMP, with the game's rules.
 
 #[tokio::main]
 async fn main() {

@@ -6,7 +6,7 @@
 // host's IPv4 address". Nothing here calls the runtime's version of a socket function: a descriptor the game holds is
 // always one of this table's.
 //
-// What the game expects (Star Fox 2.0.0's SDK):
+// What the game expects (its update 2.0.0's SDK):
 //   - descriptors are small ints. The mod's are FD_BASE.., above what the C library gives files, so read / write /
 //     close / fcntl on a file still go to the SDK;
 //   - errno is numbered as Linux does (EAGAIN 11, EINPROGRESS 115...), read through __errno_location and
@@ -991,7 +991,7 @@ static int route_name(const char *label, const char *node, const char **out_node
         return 0;
     }
     if (kind == HOST_NPLN || kind == HOST_VENDOR) {
-        sfmp_log("net: %s \"%.100s\" refused (not a StarFoxMP server)", label, node);
+        sfmp_log("net: %s \"%.100s\" refused (not a SpaceAnimalsMP server)", label, node);
         return G_EAI_NONAME;
     }
     return 0;

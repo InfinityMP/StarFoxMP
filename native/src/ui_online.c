@@ -6,7 +6,7 @@
 //                   gamertag (registered: its PIN is shown once, there and then; or brought back with its PIN), the
 //                   server's privacy policy. Back goes to the step before; a step that is settled is passed.
 //   Connection      once set up: whether this game is signed in, the server (its name, address, delay, players,
-//                   version, whether this StarFoxMP may play there), the consent, online play, Switch server and
+//                   version, whether this SpaceAnimalsMP may play there), the consent, online play, Switch server and
 //                   Disconnect
 //   Servers         the server browser again, to change server
 //   Profile         the gamertag on the server in use: its PIN on demand, the sign-in's check, another gamertag, sign
@@ -284,11 +284,11 @@ static void address_build(const SarUiBuilder *b, void *user) {
     static const SfmpText kTyped[] = {
         {"", ""},
         {K("sfmp.srv.asking", "Asking the server...")},
-        {K("sfmp.srv.typed_ok", "This is a StarFoxMP server.")},
+        {K("sfmp.srv.typed_ok", "This is a SpaceAnimalsMP server.")},
         {K("sfmp.srv.typed_invalid", "That is not a server address.")},
         {K("sfmp.srv.typed_unreachable", "Nothing answered at that address.")},
-        {K("sfmp.srv.typed_not_ours", "That address answered, but it is not a StarFoxMP server.")},
-        {K("sfmp.srv.typed_too_old", "This StarFoxMP server is too old to play on.")},
+        {K("sfmp.srv.typed_not_ours", "That address answered, but it is not a SpaceAnimalsMP server.")},
+        {K("sfmp.srv.typed_too_old", "This SpaceAnimalsMP server is too old to play on.")},
     };
     char words[120];
     if (b->opened) {
@@ -297,7 +297,7 @@ static void address_build(const SarUiBuilder *b, void *user) {
         servers_check("");
     }
     b->text(b, SAR_UI_TONE_NORMAL,
-            T(K("sfmp.srv.address_about", "Type the address of a StarFoxMP server. It is asked who it is before you can use it.")));
+            T(K("sfmp.srv.address_about", "Type the address of a SpaceAnimalsMP server. It is asked who it is before you can use it.")));
     int entered = b->row_text(b, "srv.address", T(K("sfmp.srv.address", "Server address")),
                               T(K("sfmp.srv.address_hint", "host:port or https://...")), P.typed, (int)sizeof P.typed, 0);
     if (b->button(b, "srv.check", T(K("sfmp.srv.check", "Check")), SAR_UI_BUTTON_NORMAL)) entered = 1;
@@ -597,7 +597,7 @@ static const SfmpText *result_text(int result, int op) {
         return &t;
     }
     case ACCOUNT_E_BAD_ANSWER: {
-        static const SfmpText t = {K("sfmp.profile.e_bad_answer", "The answer was not a StarFoxMP server's: check the server.")};
+        static const SfmpText t = {K("sfmp.profile.e_bad_answer", "The answer was not a SpaceAnimalsMP server's: check the server.")};
         return &t;
     }
     case ACCOUNT_E_SERVER: {
@@ -1154,11 +1154,11 @@ void ui_connection_build(const SarUiBuilder *b, void *user) {
          V.current_version[0] ? V.current_version : T(K("sfmp.conn.version_unknown", "Not said")),
          V.current_version[0] ? SAR_UI_TONE_NORMAL : SAR_UI_TONE_DIM);
     if (u.online_blocked) {
-        sfmp_trf(b, words, sizeof words, K("sfmp.conn.compat_old", "Needs StarFoxMP {version} or newer (this is {mine})"), "version",
+        sfmp_trf(b, words, sizeof words, K("sfmp.conn.compat_old", "Needs SpaceAnimalsMP {version} or newer (this is {mine})"), "version",
                  u.min_version, "mine", mine, NULL);
         fact(b, "conn.compat", T(K("sfmp.conn.compat", "Compatibility")), words, SAR_UI_TONE_ERROR);
     } else {
-        sfmp_trf(b, words, sizeof words, K("sfmp.conn.compat_ok", "StarFoxMP {mine} can play here"), "mine", mine, NULL);
+        sfmp_trf(b, words, sizeof words, K("sfmp.conn.compat_ok", "SpaceAnimalsMP {mine} can play here"), "mine", mine, NULL);
         fact(b, "conn.compat", T(K("sfmp.conn.compat", "Compatibility")), words, SAR_UI_TONE_OK);
     }
     if (seat == SEAT_SEATED && here) {

@@ -1,8 +1,8 @@
-// The Discord welcome: StarFoxMP's invitation, shown once: when ONLINE BATTLE is chosen by a player not set up yet,
+// The Discord welcome: SpaceAnimalsMP's invitation, shown once: when ONLINE BATTLE is chosen by a player not set up yet,
 // before the setup (online.c), or on the first visit to the ONLINE tab's Connection page, after a setup made there (never at the game's start, never over the setup, never with every overlay). The setting discord_shown records it.
 //
 // On a runtime with SarUiApi.popup it is the page "welcome" as a popup, in two columns (SarUiBuilder.column, which
-// makes a popup 1280 units wide): on the left the art with a dark card over it, the logo, "StarFoxMP" and Join the
+// makes a popup 1280 units wide): on the left the art with a dark card over it, the logo, "SpaceAnimalsMP" and Join the
 // Discord; on the right the message, Not now and the address. On a runtime from before popups, or one that refuses
 // the popup, it is the question it was (SarUiApi.ask).
 //
@@ -31,8 +31,8 @@
 #define PAGE "welcome"
 #define SEEN "discord_shown"
 
-static const SfmpText kTitle = {K("sfmp.welcome.title", "Welcome to StarFoxMP")};
-static const SfmpText kText = {K("sfmp.welcome.text", "Players, help and news are on StarFoxMP's Discord. The invitation stays "
+static const SfmpText kTitle = {K("sfmp.welcome.title", "Welcome to SpaceAnimalsMP")};
+static const SfmpText kText = {K("sfmp.welcome.text", "Players, help and news are on SpaceAnimalsMP's Discord. The invitation stays "
                                                       "under ONLINE > Community.")};
 static const SfmpText kJoin = {K("sfmp.welcome.join", "Join the Discord")};
 
@@ -210,7 +210,7 @@ static void build_columns(const SarUiBuilder *b, const char *url) {
     if (logo) b->image(b, logo, LOGO_SIDE, LOGO_SIDE);
     b->spacer(b, 14);
     b->text(b, SAR_UI_TONE_NORMAL, T(K("sfmp.welcome.invited", "You're invited")));
-    b->heading(b, "StarFoxMP");   // the mod's name: never translated
+    b->heading(b, "SpaceAnimalsMP");   // the mod's name: never translated
     b->spacer(b, 22);
     if (b->button(b, "welcome.join", sfmp_tr(b, kJoin.key, kJoin.en), SAR_UI_BUTTON_PRIMARY)) {
         ui_open_url(url);
@@ -218,7 +218,7 @@ static void build_columns(const SarUiBuilder *b, const char *url) {
     }
     b->spacer(b, 28);
     b->column(b, &(SarUiColumn){.size = sizeof(SarUiColumn), .weight = 1, .align = SAR_UI_ALIGN_START});
-    b->section(b, T(K("sfmp.welcome.heading", "StarFoxMP on Discord")));
+    b->section(b, T(K("sfmp.welcome.heading", "SpaceAnimalsMP on Discord")));
     b->text(b, SAR_UI_TONE_NORMAL, sfmp_tr(b, kText.key, kText.en));
     b->spacer(b, 16);
     if (b->button(b, "welcome.later", T(K("sfmp.welcome.later", "Not now")), SAR_UI_BUTTON_NORMAL)) done();
@@ -240,7 +240,7 @@ static void build(const SarUiBuilder *b, void *user) {
         build_columns(b, url);
         return;
     }
-    b->section(b, T(K("sfmp.welcome.heading", "StarFoxMP on Discord")));   // a popup without columns: one under another
+    b->section(b, T(K("sfmp.welcome.heading", "SpaceAnimalsMP on Discord")));   // a popup without columns: one under another
     b->text(b, SAR_UI_TONE_NORMAL, sfmp_tr(b, kText.key, kText.en));
     if (b->button(b, "welcome.join", sfmp_tr(b, kJoin.key, kJoin.en), SAR_UI_BUTTON_PRIMARY)) {
         ui_open_url(url);

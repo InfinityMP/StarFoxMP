@@ -220,7 +220,7 @@ typedef struct SarPluginApi {
 //   SAR_PLUGIN_EXPORT int sar_plugin_init(const SarPluginApi *api, uint32_t api_version, const char **message);
 // Returns 0 to load. Non-zero declines: the plugin is unloaded, nothing it installed stays, and *message (UTF-8, the
 // plugin's static storage, may be left NULL) is shown to the player in a box and written to the log ("This game
-// build is not supported by StarFoxMP 1.0: ..."). api is valid for the whole process; keep the pointer.
+// build is not supported by SpaceAnimalsMP 1.0: ..."). api is valid for the whole process; keep the pointer.
 // A plugin checks api->size before using an entry added after the version it needs.
 typedef int (*SarPluginInit)(const SarPluginApi *api, uint32_t api_version, const char **message);
 

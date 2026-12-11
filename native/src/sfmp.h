@@ -1,4 +1,4 @@
-// StarFoxMP: the plugin's shared declarations. One header, as MKWMP's probe.h: the runtime table, the mode, logging
+// SpaceAnimalsMP: the plugin's shared declarations. One header, as MKWMP's probe.h: the runtime table, the mode, logging
 // and the guest-call helpers every part uses.
 #ifndef SFMP_H
 #define SFMP_H
@@ -13,7 +13,7 @@
 #define SFMP_VERSION "dev"
 #endif
 
-// The game build this plugin knows (Star Fox for the handheld console, update 2.0.0, v131072). The addresses in
+// The game build this plugin knows (update 2.0.0, v131072). The addresses in
 // gameaddrs.h are for it only; the overrides by name work on any build that keeps the SDK names.
 #define SFMP_GAME_VERSION "2.0.0"
 
@@ -23,7 +23,7 @@
 //           With net=1 the mod's network is on too (netsock.c), so the game's online start-up can be watched going
 //           as far as it gets (names of the console maker's servers are never resolved: hostmap.c refuses them in
 //           every mode)
-//   online  the game's online services go to an StarFoxMP lobby (online.c), and trace's logging stays on for errors
+//   online  the game's online services go to a SpaceAnimalsMP lobby (online.c), and trace's logging stays on for errors
 typedef enum { SFMP_OFF = 0, SFMP_TRACE = 1, SFMP_ONLINE = 2 } SfmpMode;
 
 typedef struct SfmpConfig {
@@ -169,7 +169,7 @@ typedef struct InviteFriend {
 void invite_begin(const void *data, size_t len);     // the game's invitation app data: held, and the picker opens
 int invite_friends(InviteFriend *out, int cap, int *status);   // the picker's list (in the game first); its count
 int invite_send_to(const char *name);                // the held invitation goes to this friend; 0: no such friend
-const char *invite_state_text(const struct SarUiBuilder *b, const InviteFriend *f, char *out, size_t cap);   // "Playing StarFox", "Online"
+const char *invite_state_text(const struct SarUiBuilder *b, const InviteFriend *f, char *out, size_t cap);   // "Playing <game>", "Online"
 int invite_held(void);                               // 1: the game handed an invitation over and it can be sent
 void invite_friends_served(int on);                  // 1: the friends service keeps that list current (features.c)
 int invite_incoming(char *from, size_t cap);         // 1 and who sent the oldest invitation waiting for an answer

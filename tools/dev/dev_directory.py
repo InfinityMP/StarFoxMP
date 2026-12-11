@@ -8,7 +8,7 @@ BEHOLDER_API.md section 3) with the dev seat server, and 404 on everything else,
     python tools/dev/dev_directory.py [--port 7100] [--seat http://127.0.0.1:7000] [--identity http://127.0.0.1:7999]
 
 --identity: the listing names the seat server's Identity Provider, as a Beholder listing does for a server with one.
-Then, in the game: F1 > StarFoxMP > Online > Directory: http://127.0.0.1:7100, Refresh the list; or start the game with
+Then, in the game: F1 > SpaceAnimalsMP > Online > Directory: http://127.0.0.1:7100, Refresh the list; or start the game with
 SFMP_DIRECTORY=http://127.0.0.1:7100 (try_online.ps1 -Directory), the provider's directory in that run.
 """
 import argparse
@@ -21,7 +21,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=7100)
     ap.add_argument("--seat", default="http://127.0.0.1:7000")
-    ap.add_argument("--name", default="StarFoxMP dev (this PC)")
+    ap.add_argument("--name", default="SpaceAnimalsMP dev (this PC)")
     ap.add_argument("--identity", default="")
     a = ap.parse_args()
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")

@@ -1,4 +1,4 @@
-# The StarFoxMP server: Star Fox's rules and StarFoxMP's identity on the shared NPLN engine (../npln, a git submodule).
+# The SpaceAnimalsMP server: the game's rules and SpaceAnimalsMP's identity on the shared NPLN engine (../npln, a git submodule).
 [workspace]
 resolver = "2"
 members = ["rules", "server"]

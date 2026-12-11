@@ -102,7 +102,7 @@
 //   - Arabic, Hindi, Thai: write them as plain Unicode, in logical order (the order they are typed), NFC: no
 //     Arabic Presentation Forms, no characters of a private-use area, no direction marks added to turn a line
 //     around. The host joins letters, builds syllables and orders each line: a text holding Arabic letters is laid
-//     out right to left even when it starts with Latin ("StarFoxMP: ...", "{n}/{max} ..."). The start screen shapes
+//     out right to left even when it starts with Latin ("SpaceAnimalsMP: ...", "{n}/{max} ..."). The start screen shapes
 //     with DirectWrite or Pango. The in-game menu draws Arabic, Devanagari, Thai, Chinese, Japanese and Korean with
 //     the system's fonts and joins Arabic itself; it has no shaping engine, so a Devanagari consonant cluster shows
 //     its virama (क्ष as क, virama, ष) where the start screen draws one shape;

@@ -1,6 +1,6 @@
 // nn::crypto's hardware routines, done on the host.
 //
-// The SDK of Star Fox 2.0.0 does AES, SHA-1, SHA-256 and GHASH with the AArch64 crypto instructions (AESE/AESD/AESMC/
+// The SDK of the game's update 2.0.0 does AES, SHA-1, SHA-256 and GHASH with the AArch64 crypto instructions (AESE/AESD/AESMC/
 // AESIMC, SHA1*, SHA256*, PMULL), which SpaceAnimalsRecomp does not translate: a function that holds one traps when it
 // runs. Every such function (28, all in the sdk module, nn::crypto::detail; main, its OpenSSL included, has none) is
 // replaced whole here by portable C with the same arguments and the same effect on the caller's objects, so the

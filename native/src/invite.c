@@ -1,4 +1,4 @@
-// StarFoxMP: game invitations between friends through the seat server.
+// SpaceAnimalsMP: game invitations between friends through the seat server.
 //
 // On a Switch, INVITE FRIENDS hands the system an invitation (nn::friends::StartFriendInvitation: the system picks
 // the friends; StartSendingFriendInvitation: given friends) carrying 0x48 bytes of the game's app data (the sender's

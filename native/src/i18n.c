@@ -1,4 +1,4 @@
-// StarFoxMP's texts in the player's language. The runtime's "ui" extension reads the mod's catalogs
+// SpaceAnimalsMP's texts in the player's language. The runtime's "ui" extension reads the mod's catalogs
 // (mods/starfoxmp/i18n/<lang>.json, sar_ui.h "Languages": the menu language, its base, then en.json) and gives the
 // text of a key; the English wording stays in the code, next to its key, as the fallback: K("sfmp.x", "English").
 // A runtime without the extension, or one from before the catalogs, shows that English text.

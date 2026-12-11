@@ -129,7 +129,7 @@ jobs:
             echo "Install the zip into SpaceAnimalsRecomp's \`mods\` folder, or let the built-in updater do it."
           } > notes.md
           cat notes.md
-          echo "TITLE=StarFoxMP $v" >> "$GITHUB_ENV"
+          echo "TITLE=SpaceAnimalsMP $v" >> "$GITHUB_ENV"
 
       - name: Draft release
         env:

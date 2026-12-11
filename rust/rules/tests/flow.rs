@@ -1,4 +1,4 @@
-//! Star Fox's sessions through the lobby's transport API, with the engine's game-like test client (`lobby::testkit`):
+//! The game's sessions through the lobby's transport API, with the engine's game-like test client (`lobby::testkit`):
 //! the party lobby and the matchmaking lobby beside it, the 28-character user ids, the peers' account ids.
 
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use lobby::wire::{self, Msg};
 use lobby::{CoreConfig, Policy};
 use starfox_rules::{StarFoxRules, TENANT};
 
-/// A lobby of Star Fox, as StarFoxMP.
+/// A lobby of the game, as SpaceAnimalsMP.
 fn world() -> World {
     product::install(starfox_rules::PRODUCT);
     World::with_rules(CoreConfig::default(), Policy::default(), Arc::new(StarFoxRules))
@@ -28,7 +28,7 @@ fn starfox_party_members_also_sit_in_the_matchmaking_lobby() {
 
     // Each has its own party lobby (8 players); Falco then joins Fox's and leaves his own.
     let (party, gs) = create_room(&w, &fox, "play");
-    assert_eq!(wire::varint_field(&gs, 2).unwrap(), Some(8), "a Star Fox session holds 8");
+    assert_eq!(wire::varint_field(&gs, 2).unwrap(), Some(8), "a session of the game holds 8");
     let (fox_party_conn, fox_party_token, ..) = open_gamesync(&w, &fox);
     create_room(&w, &falco, "play");
     assert_eq!(w.core.counts()["play"].lobbies, 2);
@@ -109,7 +109,7 @@ fn starfox_peers_are_resolved_to_their_account_ids() {
     assert_eq!(lobby::ticket_account_id("FoxMcCloud"), lobby::account_id(&fox.uid));
 }
 
-/// The game keeps 28 characters of a user id and compares them with the id as it arrives: a Star Fox player's id is that long, and is still the seat-ticket player everywhere.
+/// The game keeps 28 characters of a user id and compares them with the id as it arrives: a player's id is that long, and is still the seat-ticket player everywhere.
 #[test]
 fn starfox_user_ids_are_the_28_characters_the_game_keeps() {
     const FRIENDS: &str = "/nn.npln.friends.v1.Friends/SubscribeFriendUsers";
@@ -154,7 +154,7 @@ fn starfox_user_ids_are_the_28_characters_the_game_keeps() {
     assert!(got[0].windows(falco.user.len()).any(|x| x == falco.user.as_bytes()), "the sender, by the id its sessions carry");
 }
 
-/// A Star Fox search (START MATCHMAKING) is the player's second session: the party seat stays, the matched players'
+/// A search (START MATCHMAKING) is the player's second session: the party seat stays, the matched players'
 /// own Gamesync connections are the matchmaking lobby's, and the block list the game asks for there is listed.
 #[test]
 fn starfox_search_keeps_the_party_and_lists_the_block_list() {

@@ -1,4 +1,4 @@
-## `server beholder`: the public directory of StarFoxMP servers.
+## `server beholder`: the public directory of SpaceAnimalsMP servers.
 ## Seat servers announce themselves here every 30 s; the mod's server browser lists them. In memory only:
 ## a restart empties the list until the next announces (30 s).
 

@@ -1,4 +1,4 @@
-## StarFoxMP server config. Loaded by the seat server and the lobby.
+## SpaceAnimalsMP server config. Loaded by the seat server and the lobby.
 ## Flow: the mod joins the seat server -> a free seat gets a signed ticket
 ## (else the player queues) -> the game presents the ticket to the lobby,
 ## which checks the signature and, over the roster call, that the seat is live.

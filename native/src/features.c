@@ -3,7 +3,7 @@
 // the same on a page.
 //
 //   debug = 1          debug mode: every traced call in the log (verbose), online or not
-//   server = auto      the server browser picks the nearest listed StarFoxMP server (else: host[:port], as before)
+//   server = auto      the server browser picks the nearest listed SpaceAnimalsMP server (else: host[:port], as before)
 //   beholder = URL     the directory the browser reads (none otherwise: the provider has none yet)
 //   SFMP_DIRECTORY     (environment, the dev loop: tools/dev/dev_directory.py) the provider's directory in this run; none: no directory
 //   provider = id      who runs the servers (kProviders below; the mod core's online/providers.h)
@@ -32,9 +32,9 @@
 #include <stdio.h>
 #include <string.h>
 
-// StarFoxMP's own Discord invitation (from INFINITY-INFRA: #general of the "Star Fox Remake" category); "" shows none
+// SpaceAnimalsMP's own Discord invitation (from INFINITY-INFRA); "" shows none
 #define DISCORD_INVITE "https://discord.gg/CE4yubxBR4"
-#define ISSUE_HINT "https://github.com/InfinityMP/starfoxmp/issues/new"
+#define ISSUE_HINT "https://github.com/InfinityMP/SpaceAnimalsMP/issues/new"
 
 static int g_core, g_updates;
 
@@ -138,7 +138,7 @@ static void servers_changed(void) {
         return;
     }
     if (!v.total || !v.rows[0].host[0]) {
-        sfmp_log("servers: no StarFoxMP server is listed; the lobby stays %s", g_cfg.server);
+        sfmp_log("servers: no SpaceAnimalsMP server is listed; the lobby stays %s", g_cfg.server);
         return;
     }
     const ServerRow *r = &v.rows[0];
@@ -159,10 +159,10 @@ static void servers_changed(void) {
 // ---- updates
 static void update_found(const char *latest) {
     if (is("update", "install"))
-        sfmp_notice(8, K("sfmp.update.found_install", "StarFoxMP {version} is available: it installs when the game closes."), "version",
+        sfmp_notice(8, K("sfmp.update.found_install", "SpaceAnimalsMP {version} is available: it installs when the game closes."), "version",
                     latest, NULL);
     else
-        sfmp_notice(8, K("sfmp.update.found", "StarFoxMP {version} is available (set update = install in mod-settings/starfoxmp.ini)."), "version", latest,
+        sfmp_notice(8, K("sfmp.update.found", "SpaceAnimalsMP {version} is available (set update = install in mod-settings/starfoxmp.ini)."), "version", latest,
                     NULL);
 }
 
@@ -219,7 +219,7 @@ void features_start(void) {
 
     // The Discord welcome is asked once the player is set up, on Connection (ui_discord_first_visit), never at
     // the start: here only the log names the invitation.
-    if (DISCORD_INVITE[0]) sfmp_log("community: StarFoxMP's Discord is %s", DISCORD_INVITE);
+    if (DISCORD_INVITE[0]) sfmp_log("community: SpaceAnimalsMP's Discord is %s", DISCORD_INVITE);
 }
 
 // The runtime's log of this run (cfg RECOMP_LOG_PATH: honours --log, so instance 2's own file) goes first; the
@@ -264,7 +264,7 @@ void features_bug_report(void *result) {
         }
     }
     char network[300] = "";
-    if (g_cfg.mode == SFMP_ONLINE) snprintf(network, sizeof network, "StarFoxMP server %s", g_cfg.server);
+    if (g_cfg.mode == SFMP_ONLINE) snprintf(network, sizeof network, "SpaceAnimalsMP server %s", g_cfg.server);
     BugReportIn in = {0};
     in.mod_dir = g_api->mod_dir;
     in.mod_version = SFMP_VERSION;

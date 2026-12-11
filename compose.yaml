@@ -1,10 +1,10 @@
-# Your own StarFoxMP server: gamertags, friends, seats and the game lobby, in one
+# Your own SpaceAnimalsMP server: gamertags, friends, seats and the game lobby, in one
 # container (`server host`).
 #
 #   cp .env.example .env      # set STARFOXMP_PUBLIC_IP
 #   docker compose up -d --build
 #
-# Players then add http://<STARFOXMP_PUBLIC_IP>:7000 in the StarFoxMP mod (its server browser).
+# Players then add http://<STARFOXMP_PUBLIC_IP>:7000 in the SpaceAnimalsMP mod (its server browser).
 # Needs a Linux host (host networking: the lobby must see players' real
 # addresses). On a Windows or macOS PC, build rust/ and run `server host`
 # instead (README.md).

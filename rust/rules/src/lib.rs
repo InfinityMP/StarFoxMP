@@ -1,13 +1,13 @@
-//! Star Fox on the shared NPLN engine: StarFoxMP's identity ([`PRODUCT`]) and the game's rules ([`StarFoxRules`]).
+//! The game on the shared NPLN engine: SpaceAnimalsMP's identity ([`PRODUCT`]) and the game's rules ([`StarFoxRules`]).
 
 use lobby::{GameRules, TeamMember};
 
-/// StarFoxMP's names: seat tickets start with `sfmp1.`, user ids come from `starfoxmp-user/<gamertag>`, the server
+/// SpaceAnimalsMP's names: seat tickets start with `sfmp1.`, user ids come from `starfoxmp-user/<gamertag>`, the server
 /// reads `STARFOXMP_*` and keeps its files in `starfoxmp-data`.
 pub const PRODUCT: product::Product =
-    product::Product { name: "StarFoxMP", id: "starfoxmp", ticket_prefix: "sfmp1", env_prefix: "STARFOXMP", version: env!("CARGO_PKG_VERSION") };
+    product::Product { name: "SpaceAnimalsMP", id: "starfoxmp", ticket_prefix: "sfmp1", env_prefix: "STARFOXMP", version: env!("CARGO_PKG_VERSION") };
 
-/// The tenant Star Fox signs in to.
+/// The tenant the game signs in to.
 pub const TENANT: &str = "tenants/t-42c42fb5-lp1";
 /// The characters of a user id the game keeps: it compares them with the id as it arrives, so its players sign in
 /// under an id of that length.
@@ -38,12 +38,12 @@ pub fn match_mode(mode: &str) -> bool {
     mode == MATCH_MODE || mode.starts_with("mm_config_")
 }
 
-/// A session of Star Fox: party or matchmaking.
+/// A session of the game: party or matchmaking.
 pub fn starfox_mode(mode: &str) -> bool {
     PARTY_MODES.contains(&config(mode)) || match_mode(mode)
 }
 
-/// The id a Star Fox player signs in under: the first [`USER_ID_LEN`] characters of the seat-ticket id.
+/// The id a player signs in under: the first [`USER_ID_LEN`] characters of the seat-ticket id.
 pub fn user_id(name: &str) -> String {
     let mut id = lobby::users::ticket_user_id(name);
     id.truncate(USER_ID_LEN);
@@ -96,7 +96,7 @@ fn sides(members: &[TeamMember]) -> Vec<usize> {
     side.into_iter().flatten().collect()
 }
 
-/// Star Fox's rules.
+/// The game's rules.
 pub struct StarFoxRules;
 
 impl GameRules for StarFoxRules {

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a StarFoxMP release: the mod's package and the list of its hashes. Nothing is uploaded.
+"""Build a SpaceAnimalsMP release: the mod's package and the list of its hashes. Nothing is uploaded.
 
     python tools/release/release.py [--zig PATH] [--skip-tests] [--allow-dirty] [--key KEYFILE]
     python tools/release/release.py --sign FOLDER --key KEYFILE
@@ -20,7 +20,7 @@ What the first form does:
 The two assets are the whole release: the mod offers a release for Install when it has both under exactly these
 names, and the updater downloads them from the release's tag and checks the zip's SHA-256 against the list.
 
-The signature (--key, --sign). StarFoxMP's releases are not signed, but the mods up to 0.2.0 were built with a release
+The signature (--key, --sign). SpaceAnimalsMP's releases are not signed, but the mods up to 0.2.0 were built with a release
 key: they offer a release for Install only when it also has SHA256SUMS.sig, that key's signature of SHA256SUMS, and
 say "install it by hand" of one without. For as long as those installs should update by themselves, add that asset:
 --sign FOLDER writes it beside a release's SHA256SUMS and zip as they were published (downloaded from the release:
@@ -45,7 +45,7 @@ REPO = HERE.parent.parent
 sys.path.insert(0, str(REPO / "npln" / "mod-core" / "tools"))
 
 BUILD = REPO / "native" / "build"
-GITHUB = "InfinityMP/StarFoxMP"
+GITHUB = "InfinityMP/SpaceAnimalsMP"
 PRODUCT = "starfoxmp"
 VERSION_RULE = r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?"
 # the public half of the key the updaters of 0.1.0 to 0.2.0 were built with: what --key and --sign must sign as
@@ -91,7 +91,7 @@ def sign_folder(folder, seed):
     lines = sums.decode().splitlines()
     head = re.fullmatch(rf"# {PRODUCT} ({VERSION_RULE})", lines[0] if lines else "")
     if not head or b"\r" in sums:
-        sys.exit(f"release.py: {folder / 'SHA256SUMS'} is not a StarFoxMP release's list")
+        sys.exit(f"release.py: {folder / 'SHA256SUMS'} is not a SpaceAnimalsMP release's list")
     version, zip_name = head.group(1), f"{PRODUCT}-mod-{head.group(1)}.zip"
     listed = dict(reversed(line.split("  ", 1)) for line in lines[1:] if line.strip())
     if zip_name not in listed:
@@ -174,7 +174,7 @@ def main():
     if seed:
         sign_folder(out, seed)
 
-    print(f"\nStarFoxMP {version} is in {out}:")
+    print(f"\nSpaceAnimalsMP {version} is in {out}:")
     for f in sorted(out.iterdir()):
         print(f"  {f.name}  {f.stat().st_size} bytes")
     print(f"\nA release is published by its tag: git tag {tag} && git push origin {tag} (the Release workflow builds it again "

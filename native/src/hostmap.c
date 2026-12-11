@@ -1,8 +1,8 @@
 // Which names the game looks up go where. Pure functions, unit-tested (tests/test_plugin.c).
 //
-// Star Fox 2.0.0 builds its NPLN endpoints as "<tenant>.<env>.t.npln.srv.nintendo.net:443" (main 0x710418c300, format
+// The game (update 2.0.0) builds its NPLN endpoints as "<tenant>.<env>.t.npln.srv.nintendo.net:443" (main 0x710418c300, format
 // at 0x71101108f7; tenant "t-<app>-lp1", 0x7104028e50; env from nn::nsd::GetEnvironmentIdentifier, "lp1") and
-// gamesync as "gamesync.npln.nintendo.net" (0x71040fd080), as MKW does. StarFoxMP never lets the game reach the
+// gamesync as "gamesync.npln.nintendo.net" (0x71040fd080), as MKW does. SpaceAnimalsMP never lets the game reach the
 // console maker's servers: those names go to the lobby or nowhere.
 #include "sfmp.h"
 

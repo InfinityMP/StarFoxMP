@@ -1,4 +1,4 @@
-"""Sign two players into a StarFoxMP lobby the way the mod makes the game do it, without the game.
+"""Sign two players into a SpaceAnimalsMP lobby the way the mod makes the game do it, without the game.
 
 usage: python -I tools/dev/npln_smoke.py <lobby-ca.pem> [host] [port] [--tenant t-xxxxxxxx-lp1]
 

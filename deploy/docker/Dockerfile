@@ -1,4 +1,4 @@
-# The StarFoxMP server (`server seat` + `server lobby`), built from this checkout (with npln/: git submodule update --init).
+# The SpaceAnimalsMP server (`server seat` + `server lobby`), built from this checkout (with npln/: git submodule update --init).
 # Used by compose.yaml at the repo root.
 
 FROM rust:1-bookworm AS build

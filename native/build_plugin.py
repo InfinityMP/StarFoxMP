@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the StarFoxMP mod for SpaceAnimalsRecomp with zig cc.
+"""Build the SpaceAnimalsMP mod for SpaceAnimalsRecomp with zig cc.
 
     python native/build_plugin.py [--target windows|linux|all] [--package] [--install GAMEDIR] [--debug]
     python native/build_plugin.py --test
@@ -11,9 +11,9 @@ updater downloads. --install copies the mod folder into <GAMEDIR>/mods/. --test 
 against a fake runtime (tests/test_plugin.c) and a fake seat server on 127.0.0.1.
 
 The mod's game-independent modules are the NPLN mod core's (npln/mod-core, a git submodule: `git submodule update
---init`), built here as StarFoxMP (PRODUCT). Its own tests are run there: python npln/mod-core/modcore.py --test.
+--init`), built here as SpaceAnimalsMP (PRODUCT). Its own tests are run there: python npln/mod-core/modcore.py --test.
 
-StarFoxMP's releases are not signed: the mod and its updater are built without a release key (the mod core's
+SpaceAnimalsMP's releases are not signed: the mod and its updater are built without a release key (the mod core's
 NPLN_RELEASE_KEY), so a release is the zip and SHA256SUMS, and the updater checks the zip's SHA-256 against that list
 (tools/release/release.py writes both; .github/workflows/release.yml runs it for a tag).
 Needs Zig 0.15 (--zig PATH, else zig on PATH, else ~/tools/zig-x86_64-windows-0.15.2/zig.exe).
@@ -41,10 +41,10 @@ sys.path.insert(0, str(CORE_DIR))
 import modcore  # noqa: E402
 
 MOD_ID = "starfoxmp"
-MOD_NAME = "StarFoxMP"
-MOD_REPO = "InfinityMP/starfoxmp"   # update.c's REPO
+MOD_NAME = "SpaceAnimalsMP"
+MOD_REPO = "InfinityMP/SpaceAnimalsMP"   # update.c's REPO
 RUNTIME_NAME = "SpaceAnimalsRecomp"
-# StarFoxMP's names in the mod core (npln/mod-core/src/product.h)
+# SpaceAnimalsMP's names in the mod core (npln/mod-core/src/product.h)
 PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo=MOD_REPO, env="SFMP",
                                   runtime=RUNTIME_NAME)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
@@ -265,14 +265,14 @@ def stage():
     mod.mkdir(parents=True, exist_ok=True)
     manifest = {
         "id": MOD_ID,
-        "name": "StarFoxMP",
+        "name": "SpaceAnimalsMP",
         "version": version(),
         "api": 1,
         "game": ["2.0.0"],
         "has_plugin": True,
         "hooks": "hooks.txt",
-        "description": "Online play on community StarFoxMP servers.",
-        "homepage": "https://github.com/InfinityMP/starfoxmp",
+        "description": "Online play on community SpaceAnimalsMP servers.",
+        "homepage": "https://github.com/InfinityMP/SpaceAnimalsMP",
     }
     (mod / "mod.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     shutil.copy2(HERE / "hooks.txt", mod / "hooks.txt")

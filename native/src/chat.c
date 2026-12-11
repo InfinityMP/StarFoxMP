@@ -1,4 +1,4 @@
-// StarFoxMP: the game's GameChat session (nn::chat), answered by the mod.
+// SpaceAnimalsMP: the game's GameChat session (nn::chat), answered by the mod.
 //
 // The game asks the system who is in the player's GameChat room and shows that in its menus and comms. The runtime
 // has no GameChat: its stand-ins answer 0 to everything and write nothing, so GetRoomInfo "succeeds" with whatever was

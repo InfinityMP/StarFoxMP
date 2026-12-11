@@ -1,13 +1,17 @@
 # Changelog
 
-What changed for players in each StarFoxMP release, newest first. The Release workflow takes a release's notes from
+What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
+
+## Unreleased
+
+- **A new name.** StarFoxMP is now SpaceAnimalsMP, the online mod for SpaceAnimalsRecomp. Your gamertag, friends and settings stay as they are, and the mod still updates by itself. Its files are still called `starfoxmp`.
 
 ## 0.3.0 - 2026-12-10
 
-- **An official server.** The server list is filled in: open ONLINE and the mod finds StarFoxMP's servers by itself. You can still type the address of a friend's server.
+- **An official server.** The server list is filled in: open ONLINE and the mod finds SpaceAnimalsMP's servers by itself. You can still type the address of a friend's server.
 - **One gamertag for every Infinity game.** On the official server, your gamertag, PIN and friends are kept by Infinity, the account service shared with MKWMP. If you already have a gamertag there, sign in with it and its PIN. Other servers can still keep their own accounts. The provider in the ONLINE tab is now called Infinity.
-- **See what your friends play.** A friend in StarFox shows as "Playing StarFox", and one in another Infinity game shows that game. Friends in another game aren't offered an invitation to this one.
+- **See what your friends play.** The friends list names the game each friend is in, this one or another Infinity game. Friends in another game aren't offered an invitation to this one.
 - **ONLINE BATTLE takes you through the setup.** Without a gamertag, it opens the setup first and goes on by itself when you finish. An account made there works right away, without restarting the game.
 - **Searching with friends.** A party now searches together and stays together. New and experienced players meet in the same search, each team gets at least one player, and a search can last up to an hour.
 - **Invitations.** They now work from the main menu, after a match and after a search that failed.
@@ -39,7 +43,7 @@ its entry here: a `## <version>` heading, then the entry, with no other `## ` he
 
 ## 0.1.0 - 2026-12-08
 
-- **First release.** The mod connects the game's online mode to community StarFoxMP servers.
+- **First release.** The mod connects the game's online mode to community SpaceAnimalsMP servers.
 - **The mod's page.** In the runtime's menu: Online, Debug mode, Report a bug, Updates and Community.
 - **Servers.** A server browser, filled from a server directory you choose.
 - **Friends.** Game invitations between friends.

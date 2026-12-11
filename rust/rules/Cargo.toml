@@ -1,4 +1,4 @@
-# What is Star Fox's own in the lobby, and what is StarFoxMP's own in the names.
+# What is the game's own in the lobby, and what is SpaceAnimalsMP's own in the names.
 [package]
 name = "starfox-rules"
 version.workspace = true

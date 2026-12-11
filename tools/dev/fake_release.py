@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A StarFoxMP release that is not on GitHub: built here, served on 127.0.0.1.
+"""A SpaceAnimalsMP release that is not on GitHub: built here, served on 127.0.0.1.
 
     python tools/dev/fake_release.py [--version X.Y.Z] [--port 8765] [--notes TEXT] [--no-build]
 
@@ -9,15 +9,15 @@ For trying the mod's Updates page and its updater from end to end without a GitH
      (git ignores scratch/), packages it as native/build_plugin.py --package does, and writes its SHA256SUMS, into
      scratch/update-dev/releases/<tag>/: the two assets of a release;
   2. serves, until Ctrl+C, what the mod and its updater ask GitHub for:
-        GET /repos/InfinityMP/starfoxmp/releases                         the release list (online/update.c)
-        GET /repos/InfinityMP/starfoxmp/releases/download/<tag>/<name>   an asset (starfoxmp-updater)
+        GET /repos/InfinityMP/SpaceAnimalsMP/releases                         the release list (online/update.c)
+        GET /repos/InfinityMP/SpaceAnimalsMP/releases/download/<tag>/<name>   an asset (starfoxmp-updater)
 
 Then, in the terminal the game is started from:
 
     python native/build_plugin.py --install <SpaceAnimalsRecomp folder>
     $env:SFMP_UPDATE_API = "http://127.0.0.1:8765"
 
-and in the game: F1, StarFoxMP, Updates, Check now, Install.
+and in the game: F1, SpaceAnimalsMP, Updates, Check now, Install.
 
 As a module: serve() alone, over any folder of releases.
 """
@@ -30,7 +30,7 @@ import threading
 
 REPO = pathlib.Path(__file__).resolve().parent.parent.parent
 DEV = REPO / "scratch" / "update-dev"
-LIST_PATH = "/repos/InfinityMP/starfoxmp/releases"
+LIST_PATH = "/repos/InfinityMP/SpaceAnimalsMP/releases"
 
 
 def tag_of(version):
@@ -119,7 +119,7 @@ def main():
     print("in the terminal the game is started from:")
     print("  python native/build_plugin.py --install <SpaceAnimalsRecomp folder>")
     print(f'  $env:SFMP_UPDATE_API = "http://127.0.0.1:{port}"')
-    print("in the game: F1, StarFoxMP, Updates, Check now, Install", flush=True)
+    print("in the game: F1, SpaceAnimalsMP, Updates, Check now, Install", flush=True)
     try:
         seen = 0
         while True:

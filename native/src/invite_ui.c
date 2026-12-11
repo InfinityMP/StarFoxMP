@@ -1,4 +1,4 @@
-// StarFoxMP: the two screens of a game invitation (invite.c carries it), which on a console are the system's.
+// SpaceAnimalsMP: the two screens of a game invitation (invite.c carries it), which on a console are the system's.
 //
 //   The friends picker   INVITE FRIENDS in the game's lobby opens a centred popup (a POPUP page of the runtime's "ui"
 //                        extension) listing the player's friends, those in the game first, then online, then offline.
