@@ -3,9 +3,11 @@
 What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
-## Unreleased
+## 0.3.3 - 2026-12-11
 
 - **A changed privacy policy is asked about again.** When the server's privacy policy changes, the mod asks you to read and accept the new one at the next start. Until you do, friends and invitations are paused. If the server requires it before you play, accept it and the game connects without a restart.
+- **A search keeps its place.** On updated servers, a search waiting for a seat in a match no longer moves to a match that opened in the meantime.
+- **For server hosts.** The built-in privacy policy no longer names the mod. A server that uses it now serves a new version, so its players are asked to accept it once more.
 
 ## 0.3.2 - 2026-12-11
 
