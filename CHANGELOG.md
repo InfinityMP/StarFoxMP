@@ -3,6 +3,14 @@
 What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
+## Unreleased
+
+These are changes to the server: they reach you when the server you play on is updated.
+
+- **Public matches fill up.** A search now joins a match that has a free seat, even one already being played, and a new match opens only when every other one is full. Before, a match took nobody after it started, so players ended up spread over several half-empty ones.
+- **Matches start on busy servers.** Once 16 players had signed in to a server since it started, a match made only of later players had no host and never began.
+- **The player who made the party leads it.** Before, a friend who had signed in to the server earlier could take the lead on joining.
+
 ## 0.3.1 - 2026-12-11
 
 - **A new name.** StarFoxMP is now SpaceAnimalsMP, the online mod for SpaceAnimalsRecomp. Your gamertag, friends and settings stay as they are, and the mod still updates by itself. Its files are still called `starfoxmp`.

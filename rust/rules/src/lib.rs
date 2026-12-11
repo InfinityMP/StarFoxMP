@@ -125,6 +125,20 @@ impl GameRules for StarFoxRules {
     fn queue<'a>(&self, mode: &'a str) -> &'a str {
         if matchmade(mode) { PUBLIC_QUEUE } else { mode }
     }
+    /// Public matches fill up before another opens: a searcher takes a free seat of one being played, as the game's
+    /// own "backfill" search does. No server setting changes that.
+    fn fills_lobbies(&self, mode: &str) -> bool {
+        matchmade(mode)
+    }
+    /// The host's console runs the match. When it ends everyone leaves the lobby and searches again.
+    fn one_match(&self, mode: &str) -> bool {
+        matchmade(mode)
+    }
+    /// The game makes the lowest number its host (a party's: its leader), and reads only 1 to 16: with numbers that
+    /// count every player of the server, nobody would host once 16 had signed in.
+    fn numbers_by_session(&self, mode: &str) -> bool {
+        starfox_mode(mode)
+    }
     fn teams(&self, mode: &str, members: &[TeamMember]) -> Vec<Option<String>> {
         if !matchmade(mode) {
             return Vec::new();
@@ -202,6 +216,10 @@ mod tests {
         assert!(match_mode("tenants/current/matchmakingConfigs/mm_config_rookie") && starfox_mode("mm_config_eight_player_party"));
         assert!(!match_mode("mm_debug_config_party") && starfox_mode("mm_debug_config_party"));
         assert_eq!(StarFoxRules.capacity("play"), Some(8));
+        for (mode, public) in [("mm_config_rookie", true), ("mm_config_eight_player_backfill", true), (PRIVATE_MODE, false), (MATCH_MODE, false), ("play", false)] {
+            assert_eq!((StarFoxRules.fills_lobbies(mode), StarFoxRules.one_match(mode)), (public, public), "{mode}");
+            assert!(StarFoxRules.numbers_by_session(mode), "{mode}");
+        }
         assert_eq!(StarFoxRules.member_document_id("play", 0x2a), "00000000-0000-4000-8000-00000000002a");
     }
 }

@@ -188,3 +188,111 @@ fn starfox_search_keeps_the_party_and_lists_the_block_list() {
     assert_eq!(docs.len(), 1);
     assert_eq!(wire::str_field(docs[0], 1).unwrap().as_deref(), Some("docs/__bl/x"));
 }
+
+/// `n` players signed in, each in its own party lobby, as the game does before a search.
+fn pilots(w: &World, n: usize) -> Vec<Player> {
+    (0..n)
+        .map(|i| {
+            let p = sign_in_tenant(w, TENANT, &dev_ticket(&format!("Pilot{i}")), None).unwrap();
+            create_room(w, &p, "play");
+            p
+        })
+        .collect()
+}
+
+/// The lobby a search was sent to, if any yet.
+fn sent_to(p: &mut Player) -> Option<String> {
+    assignment(p).map(|(lobby, _)| lobby)
+}
+
+/// The members as `p` reads them in its session's member collection: user id -> (number, side).
+fn members(w: &World, p: &Player) -> std::collections::BTreeMap<String, (i64, String)> {
+    let (conn, _, stream, mut rx) = open_gamesync(w, p);
+    let _ = messages(&mut rx);
+    w.core.message(conn, stream, &Msg::new().bytes(1, "userSessions/current").msg(3, &listen(2, true, "docs/__us")).0);
+    let text = |f: &Fields, k: &str| f.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    changes(&messages(&mut rx))
+        .iter()
+        .map(|c| {
+            let Some(Value::Int(n)) = c.3.get("ussid") else { panic!("no number") };
+            (text(&c.3, "uid"), (*n, text(&c.3, "tn")))
+        })
+        .collect()
+}
+
+/// Everyone meets in one match until it has 8 players, also once it is being played; only then does another open.
+#[test]
+fn public_matches_fill_up_before_another_opens() {
+    let w = world();
+    let mut p = pilots(&w, 10);
+    // The two kinds of search meet (a newcomer's and a regular's). Two players are enough to start.
+    search(&w, &mut p[0], "mm_config_rookie");
+    search(&w, &mut p[1], "mm_config_eight_player_backfill");
+    w.advance(11.0);
+    let first = sent_to(&mut p[0]).expect("started");
+    assert_eq!(sent_to(&mut p[1]), Some(first.clone()));
+    open_gamesync(&w, &p[0]);
+    // Minutes into the match, the next six take its free seats at once.
+    w.advance(60.0);
+    for i in 2..8 {
+        search(&w, &mut p[i], if i % 2 == 0 { "mm_config_rookie" } else { "mm_config_eight_player_backfill" });
+        assert_eq!(sent_to(&mut p[i]), Some(first.clone()), "player {i}");
+    }
+    let seen = members(&w, &p[7]);
+    assert_eq!(seen.len(), 8);
+    assert_eq!(seen[&p[0].uid].0, 1, "the host keeps the lowest number");
+    assert_eq!(seen.values().filter(|m| m.1 == "fox").count(), 4, "four on each side");
+    // It is full: the next two start another.
+    search(&w, &mut p[8], "mm_config_rookie");
+    search(&w, &mut p[9], "mm_config_rookie");
+    assert_eq!(sent_to(&mut p[8]), None);
+    w.advance(11.0);
+    let second = sent_to(&mut p[8]).expect("started");
+    assert_ne!(second, first);
+    assert_eq!(sent_to(&mut p[9]), Some(second));
+}
+
+/// The game reads only the numbers 1 to 16 and makes the lowest the host (and a party's leader): a session counts its
+/// own members, however many players the server has seen, and in the order they came.
+#[test]
+fn members_are_numbered_in_their_session() {
+    let w = world();
+    let mut p = pilots(&w, 20);
+    // The party of the 20th player: the 1st joins it, and the 20th still leads.
+    let (party, _) = create_room(&w, &p[19], "play");
+    let player = Msg::new().bytes(1, "tenants/current/users/current");
+    w.unary(p[0].conn, &format!("{GSS}JoinGameSession"), Some(&p[0].token), &Msg::new().bytes(1, &party).msg(3, &player).0).unwrap();
+    let seen = members(&w, &p[0]);
+    assert_eq!((seen[&p[19].uid].0, seen[&p[0].uid].0), (1, 2));
+    // A match of the last to come.
+    search(&w, &mut p[18], "mm_config_rookie");
+    search(&w, &mut p[17], "mm_config_rookie");
+    w.advance(11.0);
+    assert!(sent_to(&mut p[18]).is_some() && sent_to(&mut p[17]).is_some());
+    let seen = members(&w, &p[17]);
+    assert_eq!((seen[&p[18].uid].0, seen[&p[17].uid].0), (1, 2));
+}
+
+/// The match is the host's: once they are gone nobody is sent to it, and a private match is nobody's to fill.
+#[test]
+fn a_match_without_its_host_takes_nobody() {
+    let w = world();
+    let mut p = pilots(&w, 5);
+    create_room(&w, &p[4], starfox_rules::PRIVATE_MODE);
+    search(&w, &mut p[0], "mm_config_rookie");
+    search(&w, &mut p[1], "mm_config_rookie");
+    w.advance(11.0);
+    let first = sent_to(&mut p[0]).expect("started");
+    let (host, ..) = open_gamesync(&w, &p[0]);
+    open_gamesync(&w, &p[1]);
+    w.core.connection_closed(host);
+    w.advance(6.0);
+    assert_eq!(w.core.counts()["mm_config_rookie"].players, 1, "the other one has not left yet");
+    search(&w, &mut p[2], "mm_config_rookie");
+    search(&w, &mut p[3], "mm_config_rookie");
+    w.advance(11.0);
+    let second = sent_to(&mut p[2]).expect("started");
+    assert_ne!(second, first);
+    assert_eq!(sent_to(&mut p[3]), Some(second));
+    assert_eq!(w.core.counts()[starfox_rules::PRIVATE_MODE].players, 1);
+}

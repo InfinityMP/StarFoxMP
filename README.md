@@ -107,7 +107,7 @@ For development, `tools/dev/loopback.ps1` builds the server and the mod and star
 | --- | --- |
 | [`npln/`](npln) | the shared engine (a git submodule): the protocol's contracts, the server crates, the mod core |
 | [`native/`](native) | the mod: `src/` (plugin, debug hook, online redirect, the game's hooks, the UI), `tests/`, `build_plugin.py`, `hooks.txt`; it links `npln/mod-core` as SpaceAnimalsMP |
-| [`rust/`](rust) | the server, a Cargo workspace on `npln/rust`: `rules` (SpaceAnimalsMP's identity and the game's rules: its tenant, 28-character user ids, the party lobby beside the matchmaking lobby, 8 players) and `server` (the program: `host`, `seat`, `lobby`, `beholder`, `admin`) |
+| [`rust/`](rust) | the server, a Cargo workspace on `npln/rust`: `rules` (SpaceAnimalsMP's identity and the game's rules: its tenant, 28-character user ids, the party lobby beside the matchmaking lobby, 8 players, public matches that fill up before another opens) and `server` (the program: `host`, `seat`, `lobby`, `beholder`, `admin`) |
 | [`config/`](config) | example server and directory configs |
 | [`deploy/docker`](deploy/docker), `compose.yaml`, `.env.example` | the server in a container |
 | [`tools/dev`](tools/dev) | the development loop: a local server and two game instances on it |

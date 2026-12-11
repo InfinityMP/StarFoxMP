@@ -57,14 +57,12 @@ gamesync_host = "gamesync.npln.nintendo.net"  # advertised; the patch redirects 
 # ban_enforce = true    # ban a game that claims another name (default false: only logs "name spoofing (would ban)")
 
 [lobby.policy]
-# Unset = the tested defaults: 24 players per lobby, start at 2, gather 10 s.
-# capacity = { Normal24 = 24, Battle24 = 24 }
+# Fixed, with no setting: a public match holds 8 players, and another one opens only when it is full. Someone who
+# searches during a match takes a free seat in it.
+# Unset = the tested defaults: start at 2 players, gather 10 s.
 # min_start = 2
 # gather_secs = 10
-# maxu = 2                     # __gs/f maxu; default = capacity (try 2 if a match fails right after assignment)
 # friend_join_public = false   # friends may join a matchmade lobby between events (unverified)
-# rejoin = true                # a lobby between events takes new searchers (verified live; false = never)
-# join_window_secs = 0         # an assigned lobby still takes players this long (0 = never)
 
 [privacy]
 # The policy served at GET /privacy (Markdown); its SHA-256 is the version players accept.
