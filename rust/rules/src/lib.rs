@@ -3,9 +3,9 @@
 use lobby::{GameRules, TeamMember};
 
 /// SpaceAnimalsMP's names: seat tickets start with `sfmp1.`, user ids come from `starfoxmp-user/<gamertag>`, the server
-/// reads `STARFOXMP_*` and keeps its files in `starfoxmp-data`.
+/// reads `STARFOXMP_*` and keeps its files in `starfoxmp-data`. The directory knows the game as `spaceanimalsmp`.
 pub const PRODUCT: product::Product =
-    product::Product { name: "SpaceAnimalsMP", id: "starfoxmp", ticket_prefix: "sfmp1", env_prefix: "STARFOXMP", version: env!("CARGO_PKG_VERSION") };
+    product::Product { name: "SpaceAnimalsMP", id: "starfoxmp", game: "spaceanimalsmp", ticket_prefix: "sfmp1", env_prefix: "STARFOXMP", version: env!("CARGO_PKG_VERSION") };
 
 /// The tenant the game signs in to.
 pub const TENANT: &str = "tenants/t-42c42fb5-lp1";

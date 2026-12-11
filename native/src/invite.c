@@ -17,6 +17,7 @@
 #include "seatapi.h"
 #include "plat.h"
 #include "plat_http.h"
+#include "product.h"
 
 #include <stdatomic.h>
 #include <stdio.h>
@@ -78,9 +79,11 @@ void invite_begin(const void *data, size_t len) {
     atomic_store(&g_wake, 1);
 }
 
+// This game, as an Identity Provider names it to friends: the mods up to 0.3.0 play under the product's own id.
+static int this_game(const char *game) { return !strcmp(game, NPLN_PRODUCT_GAME) || !strcmp(game, NPLN_PRODUCT_ID); }
 // A server with its own accounts says no game (""): its friends who play are in this one.
 static int rank(const SeatApiFriend *f) {
-    if (!strcmp(f->state, "playing")) return !f->game[0] || !strcmp(f->game, "starfoxmp") ? INVITE_FRIEND_PLAYING : INVITE_FRIEND_ELSEWHERE;
+    if (!strcmp(f->state, "playing")) return !f->game[0] || this_game(f->game) ? INVITE_FRIEND_PLAYING : INVITE_FRIEND_ELSEWHERE;
     return !strcmp(f->state, "online") ? INVITE_FRIEND_ONLINE : INVITE_FRIEND_OFFLINE;
 }
 static int lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -156,22 +159,21 @@ int invite_send_to(const char *name) {
 // The game an invitation is for. Several games share an Identity Provider's accounts: it is sent with the invitation and
 // asked for in the GET, so that no other game takes it (both or neither: a server gives a GET without it only the
 // invitations sent without it; an older server ignores both).
-#define INVITE_GAME "starfoxmp"
-// The POST's body for what waits to be sent: {"to":[the chosen friends],"game":"starfoxmp","data":"<hex>"}, or "to":[]
+// The POST's body for what waits to be sent: {"to":[the chosen friends],"game":"<game>","data":"<hex>"}, or "to":[]
 // (the server reads that as every friend) only when no picker chose. 0: nothing to send.
-size_t invite_post_body(char *json, size_t cap) {
+size_t invite_post_body(char *json, size_t cap, const char *game) {
     size_t o = 0;
     int n = 0;
     lock();
     int all = g_out_all;
-    if (g_out_len && cap > 2 * g_out_len + 64 + (size_t)g_nfriends * (INVITE_NAME_MAX + 3)) {
+    if (g_out_len && cap > 2 * g_out_len + 64 + strlen(game) + (size_t)g_nfriends * (INVITE_NAME_MAX + 3)) {
         o = (size_t)snprintf(json, cap, "{\"to\":[");
         for (int i = 0; i < g_nfriends && !all; i++)
             if (g_friends[i].sent == INVITE_SENDING) {
                 g_friends[i].sent = INVITE_POSTING;
                 o += (size_t)snprintf(json + o, cap - o, "%s\"%s\"", n++ ? "," : "", g_friends[i].name);
             }
-        o += (size_t)snprintf(json + o, cap - o, "],\"game\":\"" INVITE_GAME "\",\"data\":\"");
+        o += (size_t)snprintf(json + o, cap - o, "],\"game\":\"%s\",\"data\":\"", game);
         for (size_t i = 0; i < g_out_len; i++) o += (size_t)snprintf(json + o, cap - o, "%02x", g_out[i]);
         o += (size_t)snprintf(json + o, cap - o, "\"}");
     }
@@ -348,7 +350,7 @@ static void invite_thread(void *arg) {
             }
             snprintf(token, sizeof token, "%s", p.token);
             // What the player plays, for their friends (an Identity Provider shows the newest live presence's)
-            if (seatapi_is_identity(accounts)) seatapi_activity(accounts, token, "starfoxmp", server, 1);
+            if (seatapi_is_identity(accounts)) seatapi_activity(accounts, token, NPLN_PRODUCT_GAME, server, 1);
         }
         if (friends_wanted() && !atomic_load(&g_served)) {   // the picker is open and nobody keeps the list: who is in the game now
             SeatApiResult r = seatapi_friends(accounts, token, &friends);
@@ -362,10 +364,12 @@ static void invite_thread(void *arg) {
                 if (r.status == 401) { token[0] = 0; continue; }
             }
         }
+        // a server with its own accounts keeps the id that the mods up to 0.3.0 send: they and this one invite each other there
+        const char *game = seatapi_is_identity(accounts) ? NPLN_PRODUCT_GAME : NPLN_PRODUCT_ID;
         char url[600], body[4096];
-        static char json[2 * INVITE_DATA_MAX + 64 + SEATAPI_FRIENDS_MAX * (INVITE_NAME_MAX + 3) + 1];
+        static char json[2 * INVITE_DATA_MAX + 64 + SEATAPI_GAME_MAX + SEATAPI_FRIENDS_MAX * (INVITE_NAME_MAX + 3) + 1];
         seatapi_url(accounts, "/seat/v1/invites", url, sizeof url);   // an Identity Provider's: /identity/v1/invites
-        if (invite_post_body(json, sizeof json)) {
+        if (invite_post_body(json, sizeof json, game)) {
             PlatHttpResult h = plat_http("POST", url, token, json, body, sizeof body, 10000);
             if (h.status == 200) sfmp_log("invite: sent (%.200s)", body);
             else sfmp_log("invite: sending failed (HTTP %d)", h.status);
@@ -373,7 +377,9 @@ static void invite_thread(void *arg) {
             if (h.status == 401) { token[0] = 0; continue; }   // what waits is sent with the next token
         }
         body[0] = 0;
-        seatapi_url(accounts, "/seat/v1/invites?game=" INVITE_GAME, url, sizeof url);
+        char path[64];
+        snprintf(path, sizeof path, "/seat/v1/invites?game=%s", game);
+        seatapi_url(accounts, path, url, sizeof url);
         PlatHttpResult h = plat_http("GET", url, token, NULL, body, sizeof body, 10000);
         if (h.status == 200) invite_parse(body, invite_deliver);
         else if (h.status == 401) { token[0] = 0; continue; }

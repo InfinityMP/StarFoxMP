@@ -3,7 +3,7 @@
 A real beholder refuses loopback endpoints (a listing nobody else can reach is noise), so the in-game server browser
 cannot be shown the local dev server through one. This answers the beholder's v1 list (GET /beholder/v1/servers,
 BEHOLDER_API.md section 3) with the dev seat server, and 404 on everything else, so the mod falls back from
-/v2/starfoxmp/listings to v1 as it does for a v1-only beholder.
+/v2/spaceanimalsmp/listings to v1 as it does for a v1-only beholder.
 
     python tools/dev/dev_directory.py [--port 7100] [--seat http://127.0.0.1:7000] [--identity http://127.0.0.1:7999]
 

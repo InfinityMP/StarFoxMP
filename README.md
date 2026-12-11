@@ -4,7 +4,7 @@
 the game's online modes to community SpaceAnimalsMP servers. This repository holds both halves, the mod and the server:
 what is this game's own of each, on the shared engine of
 [NobodyPlaysLonelyNow](https://github.com/InfinityMP/NobodyPlaysLonelyNow) (NPLN), which is the git submodule
-[`npln/`](npln). The project was called StarFoxMP until December 2026; its ids, file names and settings still say
+[`npln/`](npln). The project was called StarFoxMP until December 2026; its mod id, file names and settings still say
 `starfoxmp`.
 
 > [!WARNING]

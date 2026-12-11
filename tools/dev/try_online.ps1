@@ -3,7 +3,7 @@
 #   tools/dev/try_online.ps1 [-Exe recomp_main_combo3.exe] [-Instance 1] [-Settle 45]
 [CmdletBinding(PositionalBinding = $false)]
 param(
-    [string]$Sar = "C:\Users\alcmo\Downloads\GAMES\StarFox\SpaceAnimalsRecomp-1.2.0",
+    [string]$Sar = "$HOME\Downloads\GAMES\StarFox\SpaceAnimalsRecomp-1.2.0",
     [string]$Exe = "recomp_main_combo3.exe",
     [int]$Instance = 1,
     [int]$Settle = 45,

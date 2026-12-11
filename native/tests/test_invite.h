@@ -3,7 +3,7 @@
 #include "seatapi.h"
 
 void invite_friends_set(const SeatApiFriends *f);
-size_t invite_post_body(char *json, size_t cap);
+size_t invite_post_body(char *json, size_t cap, const char *game);
 void invite_posted(int ok);
 void invite_deliver(const char *from, const unsigned char *data, size_t len);
 void invite_reset(void);
@@ -145,7 +145,7 @@ static void test_invite_ui(void) {
     invite_runtime(1, 1, 1);
     CHECK(g_inv_build != NULL && g_inv_present == SAR_UI_PRESENT_POPUP && g_pad_fn != NULL && invite_ui_can_ask());
     invite_begin(data, 3);
-    CHECK(g_popups == 1 && invite_post_body(json, sizeof json) == 0);
+    CHECK(g_popups == 1 && invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
     picker();
     CHECK(g_built.busy == 1 && g_built.items == 0);                      // the list is on its way
     add_friend(&f, "zoe", "offline");
@@ -162,21 +162,26 @@ static void test_invite_ui(void) {
     CHECK(g_built.items == 5 && g_built.busy == 0 && strstr(g_text, "2 of your 5 friends are in the game") != NULL);
     const char *ana = strstr(g_text, "Ana\n"), *cid = strstr(g_text, "cid\n"), *bia = strstr(g_text, "Bia\n"), *zoe = strstr(g_text, "zoe\n");
     CHECK(ana && cid && bia && zoe && ana < cid && cid < bia && bia < zoe);
-    CHECK(strstr(g_text, "Cancel") != NULL && invite_post_body(json, sizeof json) == 0);
+    CHECK(strstr(g_text, "Cancel") != NULL && invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
     // an Identity Provider says the game: who plays another one is not in this one, and gets no invitation to it
     static SeatApiFriends g;
     g = f;
     for (int i = 0; i < g.nfriends; i++) {
         int ana_ = !strcmp(g.friends[i].name, "Ana"), cid_ = !strcmp(g.friends[i].name, "cid");
-        if (ana_) strcpy(g.friends[i].game, "starfoxmp"), strcpy(g.friends[i].game_name, "SpaceAnimalsMP");
+        if (ana_) strcpy(g.friends[i].game, "spaceanimalsmp"), strcpy(g.friends[i].game_name, "SpaceAnimalsMP");
         if (cid_) strcpy(g.friends[i].game, "mkwmp"), strcpy(g.friends[i].game_name, "MKW");
     }
     invite_friends_set(&g);
     CHECK(invite_friends(list, 8, &status) == 5 && !strcmp(list[3].name, "cid") && list[3].state == INVITE_FRIEND_ELSEWHERE);
+    CHECK(!strcmp(list[0].name, "Ana") && list[0].state == INVITE_FRIEND_PLAYING);
+    for (int i = 0; i < g.nfriends; i++)   // a mod up to 0.3.0 names this game by its old id
+        if (!strcmp(g.friends[i].name, "Ana")) strcpy(g.friends[i].game, "starfoxmp");
+    invite_friends_set(&g);
+    CHECK(invite_friends(list, 8, &status) == 5 && !strcmp(list[0].name, "Ana") && list[0].state == INVITE_FRIEND_PLAYING);
     g_press = "f:cid";
     picker();
     CHECK(strstr(g_text, "1 of your 5 friends is in the game") && strstr(g_text, "Playing SpaceAnimalsMP") && strstr(g_text, "Playing MKW"));
-    CHECK(invite_post_body(json, sizeof json) == 0);
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
     for (int i = 0; i < g.nfriends; i++) g.friends[i].game_name[0] = 0;
     invite_friends_set(&g);
     picker();
@@ -186,43 +191,43 @@ static void test_invite_ui(void) {
     picker();
     g_press = "f:zoe";
     picker();
-    CHECK(invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[\"cid\",\"zoe\"],\"game\":\"starfoxmp\",\"data\":\"0a0b0c\"}"));
-    CHECK(invite_post_body(json, sizeof json) == 0);                     // on its way: not sent twice
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") > 0 && !strcmp(json, "{\"to\":[\"cid\",\"zoe\"],\"game\":\"spaceanimalsmp\",\"data\":\"0a0b0c\"}"));
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);                     // on its way: not sent twice
     invite_posted(1);
     invite_friends(list, 8, &status);
     CHECK(list[1].sent == INVITE_SENT && list[4].sent == INVITE_SENT && list[0].sent == INVITE_NOT_SENT);
     g_press = "f:cid";                                                   // invited already: nothing more goes
     picker();
-    CHECK(strstr(g_text, "Done") != NULL && invite_post_body(json, sizeof json) == 0);
+    CHECK(strstr(g_text, "Done") != NULL && invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
     g_press = "f:Bia";                                                   // a refusal of the server's can be tried again
     picker();
-    CHECK(invite_post_body(json, sizeof json) > 0 && strstr(json, "[\"Bia\"]") != NULL);
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") > 0 && strstr(json, "[\"Bia\"]") != NULL);
     invite_posted(0);
     picker();
     CHECK(strstr(g_text, "did not take an invitation") != NULL);
     g_press = "f:Bia";
     picker();
-    CHECK(invite_post_body(json, sizeof json) > 0);
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") > 0);
     invite_posted(-1);                                                   // the token lapsed: the same friend again
-    CHECK(invite_post_body(json, sizeof json) > 0 && strstr(json, "[\"Bia\"]") != NULL);
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") > 0 && strstr(json, "[\"Bia\"]") != NULL);
     invite_posted(1);
     g_press = "invite.done";
     picker();
     CHECK(g_popup_closed == 1);
     // a new invitation: nobody has it yet, and closing the picker without a choice sends nothing
     invite_begin(data, 4);
-    CHECK(g_popups == 2 && invite_post_body(json, sizeof json) == 0);
+    CHECK(g_popups == 2 && invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
     invite_friends(list, 8, &status);
     CHECK(list[1].sent == INVITE_NOT_SENT && list[2].sent == INVITE_NOT_SENT);
-    CHECK(invite_send_to("nobody") == 0 && invite_post_body(json, sizeof json) == 0);
+    CHECK(invite_send_to("nobody") == 0 && invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
 
     // a runtime without popups: every friend, as before
     invite_runtime(0, 1, 1);
     CHECK(g_inv_build == NULL);
     invite_begin(data, 2);
-    CHECK(g_popups == 0 && invite_post_body(json, sizeof json) > 0 && !strcmp(json, "{\"to\":[],\"game\":\"starfoxmp\",\"data\":\"0a0b\"}"));
+    CHECK(g_popups == 0 && invite_post_body(json, sizeof json, "spaceanimalsmp") > 0 && !strcmp(json, "{\"to\":[],\"game\":\"spaceanimalsmp\",\"data\":\"0a0b\"}"));
     invite_posted(1);
-    CHECK(invite_post_body(json, sizeof json) == 0);
+    CHECK(invite_post_body(json, sizeof json, "spaceanimalsmp") == 0);
 
     // the notification: an invitation waits for the player; A held a second hands it to the game
     invite_runtime(1, 1, 1);

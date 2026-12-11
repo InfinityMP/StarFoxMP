@@ -3,9 +3,11 @@
 What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
-## Unreleased
+## 0.3.1 - 2026-12-11
 
 - **A new name.** StarFoxMP is now SpaceAnimalsMP, the online mod for SpaceAnimalsRecomp. Your gamertag, friends and settings stay as they are, and the mod still updates by itself. Its files are still called `starfoxmp`.
+- **Friends on 0.3.0.** You still see and invite friends who haven't updated yet.
+- **For server hosts.** One option, `--identity`, lets a server use the players' Infinity accounts.
 
 ## 0.3.0 - 2026-12-10
 

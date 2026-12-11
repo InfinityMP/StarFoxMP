@@ -41,12 +41,13 @@ sys.path.insert(0, str(CORE_DIR))
 import modcore  # noqa: E402
 
 MOD_ID = "starfoxmp"
+GAME_ID = "spaceanimalsmp"   # at the Beholder and the Identity Provider
 MOD_NAME = "SpaceAnimalsMP"
 MOD_REPO = "InfinityMP/SpaceAnimalsMP"   # update.c's REPO
 RUNTIME_NAME = "SpaceAnimalsRecomp"
 # SpaceAnimalsMP's names in the mod core (npln/mod-core/src/product.h)
 PRODUCT = modcore.product_defines(id=MOD_ID, name=MOD_NAME, repo=MOD_REPO, env="SFMP",
-                                  runtime=RUNTIME_NAME)
+                                  runtime=RUNTIME_NAME, game=GAME_ID)
 SOURCES = ["plugin.c", "config.c", "log.c", "prof.c", "hostmap.c", "nettrace.c", "online.c", "netsock.c", "sdkcrypto.c", "fiber.c", "features.c",
            "autopilot.c", "seat.c", "invite.c", "invite_ui.c", "chat.c", "ui.c", "ui_online.c", "ui_friends.c", "ui_welcome.c", "stbi.c", "i18n.c", "core_host.c"]
 # Linux: glibc 2.31, the Steam Runtime 3 (sniper) level; the library asks for nothing newer than 2.30
