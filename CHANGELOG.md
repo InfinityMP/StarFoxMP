@@ -3,6 +3,13 @@
 What changed for players in each SpaceAnimalsMP release, newest first. The Release workflow takes a release's notes from
 its entry here: a `## <version>` heading, then the entry, with no other `## ` heading inside it.
 
+## 0.3.4 - 2026-12-12
+
+These are changes to the server: they reach you when the server you play on is updated. The mod itself is the same as 0.3.3.
+
+- **A safer lobby.** A malformed request can no longer bring the lobby down, and requests from players who haven't signed in are refused.
+- **A stricter relay.** A public server's relay only carries game traffic between players.
+
 ## 0.3.3 - 2026-12-11
 
 - **A changed privacy policy is asked about again.** When the server's privacy policy changes, the mod asks you to read and accept the new one at the next start. Until you do, friends and invitations are paused. If the server requires it before you play, accept it and the game connects without a restart.
